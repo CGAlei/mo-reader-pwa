@@ -1,0 +1,14 @@
+# Arquitectura
+
+- `src/app/`: composición y flujo principal.
+- `src/components/`: pantallas y modales.
+- `src/domain/`: reglas puras, parser y organización de biblioteca.
+- `src/services/`: filesystem, IndexedDB, proveedores y backups.
+- `tests/`: contratos y flujos unitarios.
+
+La PWA usa File System Access API cuando está disponible. Guarda el handle y un
+índice ligero de rutas en IndexedDB. El escáner empareja audio y JSON por nombre
+base; el audio se abre solo al seleccionar una sesión.
+
+Las llamadas de IA son enriquecimiento opcional. La lectura, reproducción,
+progreso y SRS se mantienen locales.

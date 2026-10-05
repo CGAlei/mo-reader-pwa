@@ -1,0 +1,308 @@
+import { useEffect, useRef, useState } from 'react';
+import type { AiSecrets, AiSettings } from '../domain/enrichment';
+import { maskSecret } from '../domain/enrichment';
+import { listAdultMandarinVoices, type AzureVoice } from '../services/azure-speech';
+import { getOpenRouterKeyInfo, testConfiguredOpenRouterModels, type OpenRouterKeyInfo } from '../services/openrouter';
+import { createEnrichmentBackup, getEnrichmentBackupSummary, restoreEnrichmentBackup, type EnrichmentBackupSummary } from '../services/enrichment-backup';
+import { getBackupStatus, type BackupStatus } from '../services/backup-status';
+import type { DictionaryIndex } from '../domain/models';
+import { TEXT_MODELS } from '../domain/text-models';
+import { getElevenLabsSubscription, listElevenLabsVoices, type ElevenLabsSubscription, type ElevenLabsVoice } from '../services/elevenlabs';
+import { diagnoseJieba, type JiebaDiagnostic } from '../domain/chinese-segmentation';
+
+interface AiSettingsModalProps {
+  initialSettings: AiSettings;
+  initialSecrets: AiSecrets;
+  initialSessionListeningPreview: boolean;
+  dictionary: DictionaryIndex;
+  onClose(): void;
+  onSave(settings: AiSettings, secrets: AiSecrets, sessionListeningPreview: boolean): Promise<void>;
+  onDataRestored(): void;
+}
+
+const AZURE_VOICES: AzureVoice[] = [
+  { shortName: 'zh-CN-Yunxi:DragonHDFlashLatestNeural', displayName: 'Yunxi · Dragon HD Flash', gender: 'Male', styles: ['chat'] },
+  { shortName: 'zh-CN-XiaoxiaoNeural', displayName: 'Xiaoxiao', gender: 'Female', styles: [] },
+  { shortName: 'zh-CN-YunxiNeural', displayName: 'Yunxi', gender: 'Male', styles: [] },
+  { shortName: 'zh-CN-XiaoyiNeural', displayName: 'Xiaoyi', gender: 'Female', styles: [] },
+  { shortName: 'zh-CN-YunyangNeural', displayName: 'Yunyang', gender: 'Male', styles: [] },
+];
+
+export function AiSettingsModal({ initialSettings, initialSecrets, initialSessionListeningPreview, dictionary, onClose, onSave, onDataRestored }: AiSettingsModalProps) {
+  const backupInputRef = useRef<HTMLInputElement>(null);
+  const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
+  const [settings, setSettings] = useState(initialSettings);
+  const [secrets, setSecrets] = useState(initialSecrets);
+  const [sessionListeningPreview, setSessionListeningPreview] = useState(initialSessionListeningPreview);
+  const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
+  const [showAzureKey, setShowAzureKey] = useState(false);
+  const [showElevenLabsKey, setShowElevenLabsKey] = useState(false);
+  const [status, setStatus] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState<'openrouter' | 'azure' | 'elevenlabs' | null>(null);
+  const [voices, setVoices] = useState<AzureVoice[]>(AZURE_VOICES);
+  const [elevenLabsVoices, setElevenLabsVoices] = useState<ElevenLabsVoice[]>(() => initialSettings.elevenLabsVoiceId ? [{ voiceId: initialSettings.elevenLabsVoiceId, name: initialSettings.elevenLabsVoiceName || 'Voz guardada', category: 'saved', previewUrl: null }] : []);
+  const [generationTab, setGenerationTab] = useState<'words' | 'context'>('words');
+  const [ttsTab, setTtsTab] = useState<'azure' | 'elevenlabs'>('elevenlabs');
+  const [backupSummary, setBackupSummary] = useState<EnrichmentBackupSummary>({ words: 0, dictionaryWords: dictionary.size, audio: 0, events: 0, reviews: 0 });
+  const [transferring, setTransferring] = useState<'export' | 'import' | null>(null);
+  const [backupStatus, setBackupStatus] = useState<BackupStatus>(() => getBackupStatus());
+  const [jiebaDiagnostic, setJiebaDiagnostic] = useState<JiebaDiagnostic | null>(null);
+  const [testingJieba, setTestingJieba] = useState(false);
+  const [openRouterAccount, setOpenRouterAccount] = useState<OpenRouterKeyInfo | null>(null);
+  const [elevenLabsAccount, setElevenLabsAccount] = useState<ElevenLabsSubscription | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKeyDown);
+    return () => { window.removeEventListener('keydown', onKeyDown); voicePreviewRef.current?.pause(); };
+  }, [onClose]);
+
+  useEffect(() => {
+    void getEnrichmentBackupSummary(dictionary.size).then(setBackupSummary).catch(() => undefined);
+  }, [dictionary.size]);
+
+  async function pasteSecret(key: keyof AiSecrets): Promise<void> {
+    try {
+      const value = await navigator.clipboard.readText();
+      setSecrets((current) => ({ ...current, [key]: value.trim() }));
+      setStatus('Clave pegada. Guarda para conservarla.');
+    } catch {
+      setStatus('Chrome no permitió leer el portapapeles. Mantén pulsado el campo y usa Pegar.');
+    }
+  }
+
+  async function save(): Promise<void> {
+    setSaving(true);
+    setStatus('');
+    try {
+      await onSave(settings, secrets, sessionListeningPreview);
+      setStatus('Configuración guardada en este dispositivo.');
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'No se pudo guardar la configuración.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function testOpenRouter(): Promise<void> {
+    setTesting('openrouter');
+    setStatus('Comprobando clave y modelos seleccionados…');
+    try {
+      const account = await getOpenRouterKeyInfo(secrets.openRouterApiKey);
+      const diagnostics = await testConfiguredOpenRouterModels(settings, secrets.openRouterApiKey);
+      setOpenRouterAccount(account);
+      setStatus(`OpenRouter conectado. ${diagnostics.map((item) => `${item.scope}: ${item.model} ✓`).join(' · ')}`);
+    }
+    catch (reason) { setStatus(reason instanceof Error ? reason.message : 'No se pudo conectar con OpenRouter.'); }
+    finally { setTesting(null); }
+  }
+
+  async function testAzure(): Promise<void> {
+    setTesting('azure');
+    setStatus('Comprobando Azure y cargando voces adultas…');
+    try {
+      const available = await listAdultMandarinVoices(settings.azureRegion, secrets.azureSpeechApiKey);
+      if (!available.length) throw new Error('Azure no devolvió voces adultas para mandarín.');
+      setVoices(available);
+      if (!available.some((voice) => voice.shortName === settings.azureVoice)) setSettings((current) => ({ ...current, azureVoice: available[0].shortName }));
+      setStatus(`Azure conectado · ${available.length} voces adultas disponibles.`);
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'No se pudo conectar con Azure Speech.');
+    } finally {
+      setTesting(null);
+    }
+  }
+
+  async function testElevenLabs(): Promise<void> {
+    setTesting('elevenlabs');
+    setStatus('Comprobando ElevenLabs y cargando voces…');
+    try {
+      const [available, account] = await Promise.all([
+        listElevenLabsVoices(secrets.elevenLabsApiKey),
+        getElevenLabsSubscription(secrets.elevenLabsApiKey).catch(() => null),
+      ]);
+      setElevenLabsAccount(account);
+      if (!available.length) throw new Error('ElevenLabs no devolvió voces disponibles para esta cuenta.');
+      setElevenLabsVoices(available);
+      const selected = available.find((voice) => voice.voiceId === settings.elevenLabsVoiceId);
+      if (selected) {
+        setSettings((current) => ({ ...current, elevenLabsVoiceName: selected.name }));
+        setStatus(`ElevenLabs conectado · ${available.length} voces disponibles.`);
+      } else if (settings.elevenLabsVoiceId) {
+        setSettings((current) => ({ ...current, elevenLabsVoiceId: '', elevenLabsVoiceName: '' }));
+        setStatus('ElevenLabs conectado, pero la voz guardada ya no está disponible. Elige otra voz.');
+      } else {
+        setStatus(`ElevenLabs conectado · ${available.length} voces disponibles. Elige una voz.`);
+      }
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'No se pudo conectar con ElevenLabs.');
+    } finally {
+      setTesting(null);
+    }
+  }
+
+  async function testJieba(): Promise<void> {
+    setTestingJieba(true);
+    setJiebaDiagnostic(null);
+    try {
+      setJiebaDiagnostic(await diagnoseJieba());
+    } finally {
+      setTestingJieba(false);
+    }
+  }
+
+  function previewElevenLabsVoice(): void {
+    const preview = elevenLabsVoices.find((voice) => voice.voiceId === settings.elevenLabsVoiceId)?.previewUrl;
+    if (!preview) { setStatus('Esta voz no ofrece una muestra previa.'); return; }
+    voicePreviewRef.current?.pause();
+    const audio = new Audio(preview);
+    voicePreviewRef.current = audio;
+    void audio.play().catch(() => setStatus('El navegador no pudo reproducir la muestra de voz.'));
+  }
+
+  function selectElevenLabsProfile(profile: AiSettings['elevenLabsProfile']): void {
+    const recommended = profile === 'teacher' ? { stability: 0.45, similarity: 0.8 } : profile === 'neutral' ? { stability: 0.65, similarity: 0.85 } : { stability: 0.35, similarity: 0.8 };
+    setSettings((current) => ({ ...current, elevenLabsProfile: profile, elevenLabsStability: recommended.stability, elevenLabsSimilarity: recommended.similarity }));
+  }
+
+  async function exportBackup(): Promise<void> {
+    setTransferring('export');
+    setStatus('Preparando JSON y audios…');
+    try {
+      const result = await createEnrichmentBackup(dictionary);
+      const url = URL.createObjectURL(result.blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `mo-reader-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      setBackupSummary(result.summary);
+      setBackupStatus(getBackupStatus());
+      setStatus(`Backup completo · ${result.summary.dictionaryWords} palabras de diccionario, ${result.summary.words} en tu colección y ${result.summary.audio} audios.`);
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'No se pudo exportar el backup.');
+    } finally {
+      setTransferring(null);
+    }
+  }
+
+  async function importBackup(file: File): Promise<void> {
+    setTransferring('import');
+    setStatus('Validando y restaurando el backup…');
+    try {
+      const restored = await restoreEnrichmentBackup(file);
+      const dictionaryWords = Math.max(restored.dictionaryWords, dictionary.size);
+      setBackupSummary({ ...await getEnrichmentBackupSummary(dictionaryWords), dictionaryWords });
+      setBackupStatus(getBackupStatus());
+      onDataRestored();
+      setStatus(`Restauración completa · ${dictionaryWords} palabras de diccionario, ${restored.words} en tu colección y ${restored.audio} audios recuperados.`);
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'No se pudo restaurar el backup.');
+    } finally {
+      setTransferring(null);
+      if (backupInputRef.current) backupInputRef.current.value = '';
+    }
+  }
+
+  return (
+    <div className="settings-backdrop" role="presentation" onClick={onClose}>
+      <section className="ai-settings" role="dialog" aria-modal="true" aria-labelledby="ai-settings-title" onClick={(event) => event.stopPropagation()}>
+        <header className="ai-settings-header">
+          <div><p className="eyebrow">CONFIGURACIÓN</p><h2 id="ai-settings-title">IA y voz</h2></div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Cerrar configuración">×</button>
+        </header>
+
+        <div className="ai-settings-body">
+          <section className="settings-group">
+            <div className="settings-group-heading"><strong>Generación de contenido</strong><span>OpenRouter</span></div>
+            <div className="generation-tabs" role="tablist" aria-label="Tipo de generación">
+              <button type="button" role="tab" aria-selected={generationTab === 'words'} aria-controls="generation-model-panel" className={generationTab === 'words' ? 'active' : ''} onClick={() => setGenerationTab('words')}>Palabras</button>
+              <button type="button" role="tab" aria-selected={generationTab === 'context'} aria-controls="generation-model-panel" className={generationTab === 'context' ? 'active' : ''} onClick={() => setGenerationTab('context')}>Contenido</button>
+            </div>
+            <div id="generation-model-panel" className="generation-model-panel" role="tabpanel">
+              {generationTab === 'words' ? <>
+                <label>Modelo principal<select value={settings.openRouterWordModel} onChange={(event) => setSettings({ ...settings, openRouterWordModel: event.currentTarget.value })}>{TEXT_MODELS.map((model) => <option value={model.id} key={model.id}>{model.label}</option>)}</select></label>
+                <label>Modelo de respaldo<select value={settings.openRouterWordFallbackModel} onChange={(event) => setSettings({ ...settings, openRouterWordFallbackModel: event.currentTarget.value })}><option value="">Sin respaldo · mostrar el error</option>{TEXT_MODELS.map((model) => <option value={model.id} key={model.id}>{model.label}</option>)}</select></label>
+              </> : <>
+                <label>Modelo principal<select value={settings.openRouterContextModel} onChange={(event) => setSettings({ ...settings, openRouterContextModel: event.currentTarget.value })}>{TEXT_MODELS.map((model) => <option value={model.id} key={model.id}>{model.label}</option>)}</select></label>
+                <label>Modelo de respaldo<select value={settings.openRouterContextFallbackModel} onChange={(event) => setSettings({ ...settings, openRouterContextFallbackModel: event.currentTarget.value })}><option value="">Sin respaldo · mostrar el error</option>{TEXT_MODELS.map((model) => <option value={model.id} key={model.id}>{model.label}</option>)}</select></label>
+              </>}
+            </div>
+            <label>API key de OpenRouter<div className="secret-row"><input type={showOpenRouterKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={secrets.openRouterApiKey} placeholder={maskSecret(initialSecrets.openRouterApiKey)} onChange={(event) => setSecrets({ ...secrets, openRouterApiKey: event.currentTarget.value })}/><button type="button" onClick={() => void pasteSecret('openRouterApiKey')}>Pegar</button><button type="button" onPointerDown={() => setShowOpenRouterKey(true)} onPointerUp={() => setShowOpenRouterKey(false)} onPointerCancel={() => setShowOpenRouterKey(false)} aria-label="Mostrar clave de OpenRouter">👁</button></div></label>
+            <button className="connection-test" type="button" disabled={testing !== null} onClick={() => void testOpenRouter()}>{testing === 'openrouter' ? 'Comprobando modelos…' : 'Comprobar modelos de OpenRouter'}</button>
+            {openRouterAccount && <div className="provider-account" role="status">
+              <strong>{openRouterAccount.limitRemaining === null ? 'Clave activa' : `USD ${openRouterAccount.limitRemaining.toFixed(2)} disponibles`}</strong>
+              <span>Usado: USD {openRouterAccount.usage.toFixed(2)} · hoy {openRouterAccount.usageDaily.toFixed(2)} · mes {openRouterAccount.usageMonthly.toFixed(2)}{openRouterAccount.limitReset ? ` · reinicio ${openRouterAccount.limitReset}` : ''}</span>
+            </div>}
+          </section>
+
+          <section className="settings-group tts-settings-group">
+            <div className="settings-group-heading"><strong>Texto a voz</strong><span>Principal · ElevenLabs / Respaldo · Azure</span></div>
+            <div className="generation-tabs" role="tablist" aria-label="Proveedor de texto a voz">
+              <button type="button" role="tab" aria-selected={ttsTab === 'azure'} aria-controls="tts-provider-panel" className={ttsTab === 'azure' ? 'active' : ''} onClick={() => setTtsTab('azure')}>Azure Speech</button>
+              <button type="button" role="tab" aria-selected={ttsTab === 'elevenlabs'} aria-controls="tts-provider-panel" className={ttsTab === 'elevenlabs' ? 'active' : ''} onClick={() => setTtsTab('elevenlabs')}>ElevenLabs</button>
+            </div>
+            <div id="tts-provider-panel" className="tts-provider-panel" role="tabpanel">
+              {ttsTab === 'azure' ? <>
+                <label>Región de Azure<input type="text" autoCapitalize="none" spellCheck={false} value={settings.azureRegion} placeholder="Ejemplo: eastus" onChange={(event) => setSettings({ ...settings, azureRegion: event.currentTarget.value.trim().toLowerCase() })}/></label>
+                <label>Voz<select value={settings.azureVoice} onChange={(event) => setSettings({ ...settings, azureVoice: event.currentTarget.value })}>{voices.map((voice) => <option value={voice.shortName} key={voice.shortName}>{voice.displayName} · {voice.gender === 'Male' ? 'masculina' : 'femenina'}</option>)}</select></label>
+                <label>Estilo<select value={settings.azureStyle} onChange={(event) => setSettings({ ...settings, azureStyle: event.currentTarget.value })}><option value="calm">Calm</option><option value="chat">Chat</option><option value="assistant">Assistant</option><option value="">Neutral</option></select></label>
+                <label>Velocidad<select value={settings.azureSpeed} onChange={(event) => setSettings({ ...settings, azureSpeed: Number(event.currentTarget.value) })}><option value="1.2">Rápido · 1.2×</option><option value="1">Normal · 1×</option><option value="0.9">Despacio · 0.9×</option><option value="0.8">Lento · 0.8×</option></select></label>
+                <label className="tts-full-row">API key de Azure Speech<div className="secret-row"><input type={showAzureKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={secrets.azureSpeechApiKey} placeholder={maskSecret(initialSecrets.azureSpeechApiKey)} onChange={(event) => setSecrets({ ...secrets, azureSpeechApiKey: event.currentTarget.value })}/><button type="button" onClick={() => void pasteSecret('azureSpeechApiKey')}>Pegar</button><button type="button" onPointerDown={() => setShowAzureKey(true)} onPointerUp={() => setShowAzureKey(false)} onPointerCancel={() => setShowAzureKey(false)} aria-label="Mostrar clave de Azure Speech">👁</button></div></label>
+                <button className="connection-test tts-full-row" type="button" disabled={testing !== null} onClick={() => void testAzure()}>{testing === 'azure' ? 'Cargando voces…' : 'Probar Azure y cargar voces'}</button>
+                <p className="provider-account-note tts-full-row">Azure informa el consumo desde su portal; esta clave solo permite comprobar el servicio.</p>
+              </> : <>
+                <label>Voz<select value={settings.elevenLabsVoiceId} disabled={!elevenLabsVoices.length} onChange={(event) => { const selected = elevenLabsVoices.find((voice) => voice.voiceId === event.currentTarget.value); setSettings({ ...settings, elevenLabsVoiceId: event.currentTarget.value, elevenLabsVoiceName: selected?.name ?? '' }); }}><option value="">{elevenLabsVoices.length ? 'Selecciona una voz' : 'Conecta para cargar voces'}</option>{elevenLabsVoices.map((voice) => <option value={voice.voiceId} key={voice.voiceId}>{voice.name}</option>)}</select></label>
+                <label>Modelo<select value={settings.elevenLabsModel} onChange={(event) => setSettings({ ...settings, elevenLabsModel: event.currentTarget.value as AiSettings['elevenLabsModel'] })}><option value="eleven_v4">Eleven v4 · máxima calidad</option><option value="eleven_v3">Eleven v3 · expresivo</option></select></label>
+                <label>Interpretación<select value={settings.elevenLabsProfile} onChange={(event) => selectElevenLabsProfile(event.currentTarget.value as AiSettings['elevenLabsProfile'])}><option value="teacher">Profesor natural</option><option value="neutral">Neutral</option><option value="natural">Natural humano</option></select></label>
+                <label>Estabilidad · {Math.round(settings.elevenLabsStability * 100)}%<input type="range" min="0" max="1" step="0.05" value={settings.elevenLabsStability} onChange={(event) => setSettings({ ...settings, elevenLabsStability: Number(event.currentTarget.value) })}/></label>
+                <label>Fidelidad · {Math.round(settings.elevenLabsSimilarity * 100)}%<input type="range" min="0" max="1" step="0.05" value={settings.elevenLabsSimilarity} onChange={(event) => setSettings({ ...settings, elevenLabsSimilarity: Number(event.currentTarget.value) })}/></label>
+                <button className="connection-test" type="button" disabled={!settings.elevenLabsVoiceId} onClick={previewElevenLabsVoice}>Escuchar muestra</button>
+                <label className="tts-full-row">API key de ElevenLabs<div className="secret-row"><input type={showElevenLabsKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={secrets.elevenLabsApiKey} placeholder={maskSecret(initialSecrets.elevenLabsApiKey)} onChange={(event) => setSecrets({ ...secrets, elevenLabsApiKey: event.currentTarget.value })}/><button type="button" onClick={() => void pasteSecret('elevenLabsApiKey')}>Pegar</button><button type="button" onPointerDown={() => setShowElevenLabsKey(true)} onPointerUp={() => setShowElevenLabsKey(false)} onPointerCancel={() => setShowElevenLabsKey(false)} aria-label="Mostrar clave de ElevenLabs">👁</button></div></label>
+                <button className="connection-test tts-full-row" type="button" disabled={testing !== null} onClick={() => void testElevenLabs()}>{testing === 'elevenlabs' ? 'Cargando voces…' : 'Probar ElevenLabs y cargar voces'}</button>
+                {elevenLabsAccount && <div className="provider-account tts-full-row" role="status">
+                  <strong>{elevenLabsAccount.creditsRemaining.toLocaleString('es')} créditos disponibles</strong>
+                  <span>{elevenLabsAccount.creditsUsed.toLocaleString('es')} de {elevenLabsAccount.creditsLimit.toLocaleString('es')} usados · plan {elevenLabsAccount.tier}{elevenLabsAccount.nextResetAt ? ` · reinicia ${new Date(elevenLabsAccount.nextResetAt).toLocaleDateString('es')}` : ''}</span>
+                </div>}
+              </>}
+            </div>
+          </section>
+
+          <section className="settings-group compact-group">
+            <div className="settings-group-heading"><strong>Lectura</strong><span>Preparación de sesión</span></div>
+            <label>Escucha previa por sesión<select value={sessionListeningPreview ? 'enabled' : 'disabled'} onChange={(event) => setSessionListeningPreview(event.currentTarget.value === 'enabled')}><option value="disabled">Desactivada · abrir karaoke</option><option value="enabled">Activada · escuchar mis palabras</option></select></label>
+            <p>Al elegir una sesión, reproduce primero las palabras que aparecen en ese texto, están activas en Mis palabras y tienen audio. Si no encuentra ninguna, abre directamente el karaoke.</p>
+          </section>
+
+          <section className="settings-group compact-group jieba-diagnostic">
+            <div className="settings-group-heading"><strong>Segmentación china</strong><span>{jiebaDiagnostic ? jiebaDiagnostic.available ? 'Jieba activo' : 'Revisar carga' : 'Sin comprobar'}</span></div>
+            <p>La prueba es local, no utiliza API ni consume créditos. Debe reconocer 发现 y 我们 como palabras completas.</p>
+            <button className="connection-test" type="button" disabled={testingJieba} onClick={() => void testJieba()}>{testingJieba ? 'Cargando Jieba…' : 'Probar Jieba en este dispositivo'}</button>
+            {jiebaDiagnostic && <div className={jiebaDiagnostic.available ? 'jieba-result success' : 'jieba-result error'} role="status"><strong>{jiebaDiagnostic.available ? 'Jieba funciona correctamente' : 'Jieba no está disponible'}</strong><span>{jiebaDiagnostic.message}</span></div>}
+          </section>
+
+          <section className="settings-group compact-group">
+            <label>Credenciales<select value={settings.credentialStorage} onChange={(event) => setSettings({ ...settings, credentialStorage: event.currentTarget.value as AiSettings['credentialStorage'] })}><option value="device">Recordar en este dispositivo</option><option value="session">Solo durante esta sesión</option></select></label>
+            <p>Las claves no se incluirán en el diccionario, estadísticas ni exportaciones.</p>
+          </section>
+
+          <section className="settings-group backup-group">
+            <div className="settings-group-heading"><strong>Datos y backup</strong><span>{backupSummary.words} palabras · {backupSummary.audio} audios · {backupSummary.reviews} repasos</span></div>
+            <p>El ZIP contiene un único JSON con palabras generadas, favoritos, estadísticas, progreso de lectura, tarjetas, repaso, historial de escucha y configuración, más los audios TTS. Nunca incluye tus API keys.</p>
+            <p className={backupStatus.pendingChanges ? 'backup-pending' : 'backup-current'}>{backupStatus.pendingChanges ? `${backupStatus.pendingChanges} cambios sin respaldar` : backupStatus.lastBackupAt ? `Backup actualizado · ${new Date(backupStatus.lastBackupAt).toLocaleDateString()}` : 'Todavía no se creó un backup'}</p>
+            <div className="backup-actions">
+              <button type="button" disabled={transferring !== null} onClick={() => void exportBackup()}>{transferring === 'export' ? 'Preparando…' : 'Exportar backup'}</button>
+              <button type="button" disabled={transferring !== null} onClick={() => backupInputRef.current?.click()}>{transferring === 'import' ? 'Restaurando…' : 'Restaurar backup'}</button>
+              <input ref={backupInputRef} className="hidden-input" type="file" accept=".zip,application/zip" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importBackup(file); }} />
+            </div>
+          </section>
+        </div>
+
+        <footer className="ai-settings-footer"><span aria-live="polite">{status || 'Prueba cada conexión antes de generar contenido.'}</span><button className="primary-action" type="button" disabled={saving} onClick={() => void save()}>{saving ? 'Guardando…' : 'Guardar'}</button></footer>
+      </section>
+    </div>
+  );
+}
