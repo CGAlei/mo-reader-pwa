@@ -56,6 +56,7 @@ describe('reuse prompt package', () => {
     expect(prompt).toContain('ausente: no aparece');
     expect(prompt).toContain('control gramatical final');
     expect(prompt).toContain('“Vocabulario nuevo destacado”');
+    expect(prompt).not.toContain('traducción española');
     expect(prompt).not.toContain('vocabulario nuevo que hayas introducido');
     expect(prompt).not.toContain('apiKey');
   });
@@ -71,7 +72,7 @@ describe('reuse prompt package', () => {
     const vocabulary = prepareReuseCandidates([record('理解')], parsed);
     const result = createReusePromptPackage({ sessionName: 'Tema', parsed, vocabulary, options, createdAt: '2026-09-27T00:00:00.000Z' });
     expect(result.schemaVersion).toBe(1);
-    expect(result.promptVersion).toBe(5);
+    expect(result.promptVersion).toBe(6);
     expect(result.source.text).toBe('我们理解世界。');
     expect(result.approximateTokens).toBeGreaterThan(0);
     expect(JSON.stringify(result)).not.toMatch(/api.?key|authorization|bearer/i);
@@ -105,6 +106,18 @@ describe('reuse prompt package', () => {
   it('exige un texto de referencia para el análisis lingüístico', () => {
     const vocabulary = prepareReuseCandidates([record('理解')]);
     expect(() => buildReusePrompt('', vocabulary, { ...options, workType: 'linguistic-analysis' })).toThrow(/necesita una sesión/);
+  });
+
+  it('genera una reflexión en tercera persona, solo en chino y sin glosario', () => {
+    const vocabulary = prepareReuseCandidates([record('理解')], parsed);
+    const prompt = buildReusePrompt('我们理解世界。', vocabulary, { ...options, workType: 'third-person-analysis' }, '人生焦虑·续作');
+    expect(prompt).toContain('«人生焦虑·续作»');
+    expect(prompt).toContain('ideas centrales');
+    expect(prompt).toContain('dirígete directamente al lector con 你');
+    expect(prompt).toContain('voz cercana, íntima, personal y comunicativa');
+    expect(prompt).toContain('Un comentario completo en chino simplificado');
+    expect(prompt).not.toContain('VOCABULARIO DE INTERÉS');
+    expect(prompt).not.toContain('Una traducción española después');
   });
 
   it('rechaza más de 60 palabras sin eliminarlas silenciosamente', () => {

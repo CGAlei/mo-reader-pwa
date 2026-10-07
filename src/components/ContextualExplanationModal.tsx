@@ -18,11 +18,12 @@ interface ContextualExplanationModalProps {
   readOnly?: boolean;
   onOpenSettings(): void;
   onClose(): void;
+  modelLabel?: string;
 }
 
 const HANZI = /[\u3400-\u9fff]/;
 
-export function ContextualExplanationModal({ fragment, words, canGenerate, canSynthesizeAudio, onGenerate, onLoadSaved, onLoadAudio, onGenerateAudio, onAudioPlayed, initialResult = null, readOnly = false, onOpenSettings, onClose }: ContextualExplanationModalProps) {
+export function ContextualExplanationModal({ fragment, words, canGenerate, canSynthesizeAudio, onGenerate, onLoadSaved, onLoadAudio, onGenerateAudio, onAudioPlayed, initialResult = null, readOnly = false, onOpenSettings, onClose, modelLabel = 'el modelo configurado' }: ContextualExplanationModalProps) {
   const candidates = useMemo(() => [...new Set(words.map((item) => item.text.trim()).filter((word) => word && HANZI.test(word)))], [words]);
   const [targetWord, setTargetWord] = useState<string | null>(null);
   const [result, setResult] = useState<ContextualExplanation | null>(initialResult);
@@ -140,7 +141,7 @@ export function ContextualExplanationModal({ fragment, words, canGenerate, canSy
           <blockquote lang="zh-CN">{fragment}</blockquote>
           {!result && <>
             <section className="contextual-target-picker"><strong>¿Qué quieres comprender?</strong><button className={targetWord === null ? 'active' : ''} type="button" onClick={() => setTargetWord(null)}>Fragmento completo</button><div>{candidates.map((word) => <button className={targetWord === word ? 'active' : ''} type="button" key={word} onClick={() => setTargetWord(word)} lang="zh-CN">{word}</button>)}</div></section>
-            {status === 'loading' ? <div className="contextual-loading" aria-busy="true"><span /><span /><span /><p>Qwen está preparando una explicación contextual…</p></div> : <button className="contextual-generate" type="button" onClick={canGenerate ? () => void generate() : onOpenSettings}>{canGenerate ? targetWord ? `Explicar “${targetWord}”` : 'Explicar fragmento' : 'Configurar OpenRouter'}</button>}
+            {status === 'loading' ? <div className="contextual-loading" aria-busy="true"><span /><span /><span /><p>Consultando {modelLabel} en OpenRouter…</p></div> : <button className="contextual-generate" type="button" onClick={canGenerate ? () => void generate() : onOpenSettings}>{canGenerate ? targetWord ? `Explicar “${targetWord}”` : 'Explicar fragmento' : 'Configurar OpenRouter'}</button>}
             {status === 'error' && <p className="contextual-error" role="alert">{error}</p>}
           </>}
           {result && <article className="contextual-result">

@@ -28,6 +28,24 @@
 :root[data-theme='autumn'] { --mo-bg: #181a1f; --mo-panel: #121417; --mo-accent: #c94a47; --mo-accent-hover: #963230; --mo-text: #e1e4da; --mo-bright: #e5ad35; --mo-muted: #8ca09a; }
 :root[data-theme='amber'] { --mo-bg: #1a1410; --mo-panel: #130d0a; --mo-accent: #e8621a; --mo-accent-hover: #b8430d; --mo-text: #ffffff; --mo-bright: #f2d4b0; --mo-muted: #d1b38f; }
 
+/* Dark high-contrast variants for screens that need clearer separation. */
+:root[data-theme='sage-night'] { --mo-bg: #101512; --mo-panel: #151d18; --mo-accent: #b8d58a; --mo-accent-hover: #d2edaa; --mo-text: #f0ead7; --mo-bright: #fff4c2; --mo-muted: #bcc8b7; }
+:root[data-theme='germany-night'] { --mo-bg: #11100d; --mo-panel: #1a1813; --mo-accent: #ffc247; --mo-accent-hover: #ffda7d; --mo-text: #fff3dc; --mo-bright: #fffbe9; --mo-muted: #d2b98e; }
+:root[data-theme='ember-night'] { --mo-bg: #160e0b; --mo-panel: #211511; --mo-accent: #f0a06d; --mo-accent-hover: #ffc091; --mo-text: #fff0df; --mo-bright: #ffe0ad; --mo-muted: #d6a98e; }
+:root[data-theme='tidal-night'] { --mo-bg: #0b1117; --mo-panel: #111c25; --mo-accent: #9dd8e5; --mo-accent-hover: #c2f0f4; --mo-text: #eaf7fa; --mo-bright: #d4fbff; --mo-muted: #a7c4cc; }
+:root[data-theme='basalt-night'] { --mo-bg: #0d0f12; --mo-panel: #15191d; --mo-accent: #aeeed5; --mo-accent-hover: #d0ffe8; --mo-text: #f1f5f7; --mo-bright: #fff1a8; --mo-muted: #b8c3ca; }
+:root[data-theme='autumn-night'] { --mo-bg: #0e0d10; --mo-panel: #191317; --mo-accent: #e85b55; --mo-accent-hover: #ff8a70; --mo-text: #fff0e6; --mo-bright: #ffd06a; --mo-muted: #c9aaa3; }
+:root[data-theme='amber-night'] { --mo-bg: #100a07; --mo-panel: #1b100b; --mo-accent: #ff7828; --mo-accent-hover: #ffab5a; --mo-text: #fff5eb; --mo-bright: #ffd39a; --mo-muted: #d5ad8d; }
+
+/* Additional dark variants. Existing themes and *-night variants remain unchanged. */
+:root[data-theme='sage-mist-dark'] { --mo-bg: #0d110f; --mo-panel: #151b17; --mo-accent: #b7d58b; --mo-accent-hover: #d3edaa; --mo-text: #f1ead8; --mo-bright: #fff4c4; --mo-muted: #c1cbbd; }
+:root[data-theme='germany-dark'] { --mo-bg: #0e0d0a; --mo-panel: #171510; --mo-accent: #ffc044; --mo-accent-hover: #ffdc82; --mo-text: #fff3dc; --mo-bright: #fffbea; --mo-muted: #d6bf98; }
+:root[data-theme='ember-sand-dark'] { --mo-bg: #140b08; --mo-panel: #24130d; --mo-accent: #f0a06d; --mo-accent-hover: #ffc091; --mo-text: #fff1e3; --mo-bright: #ffe0ad; --mo-muted: #d9b39a; }
+:root[data-theme='tidal-blue-dark'] { --mo-bg: #080e14; --mo-panel: #101923; --mo-accent: #a3dce8; --mo-accent-hover: #c8f3f7; --mo-text: #edf8fb; --mo-bright: #dcfcff; --mo-muted: #b0cbd2; }
+:root[data-theme='basalt-mint-dark'] { --mo-bg: #090b0e; --mo-panel: #14191e; --mo-accent: #b2efd7; --mo-accent-hover: #d2ffea; --mo-text: #f3f7f8; --mo-bright: #fff3ad; --mo-muted: #c1ccd1; }
+:root[data-theme='autumn-dark'] { --mo-bg: #0b0b0e; --mo-panel: #171116; --mo-accent: #ed6861; --mo-accent-hover: #ff9980; --mo-text: #fff1e8; --mo-bright: #ffd574; --mo-muted: #d1b0aa; }
+:root[data-theme='amber-dark'] { --mo-bg: #0d0705; --mo-panel: #1a0d08; --mo-accent: #ff7b2d; --mo-accent-hover: #ffb064; --mo-text: #fff5ed; --mo-bright: #ffd7a2; --mo-muted: #dcb497; }
+
 :root[data-effects='reduced'] .reader-hud,
 :root[data-effects='reduced'] .subtitle-panel,
 :root[data-effects='reduced'] .controls,
@@ -245,11 +263,11 @@ button.import-button { color: inherit; }
 .contextual-target-picker > button { justify-self: start; }
 .contextual-target-picker button.active { border-color: var(--mo-accent); background: color-mix(in srgb, var(--mo-accent) 18%, var(--mo-bg)); color: var(--mo-bright); }
 .contextual-generate { min-height: 46px; border-color: var(--mo-accent); background: color-mix(in srgb, var(--mo-accent) 14%, var(--mo-bg)); font-weight: 750; }
-.contextual-loading { display: grid; min-height: 120px; place-content: center; justify-items: center; grid-template-columns: repeat(3, 9px); gap: 7px; color: var(--mo-muted); }
+.contextual-loading { display: flex; min-height: 120px; flex-direction: column; align-items: center; justify-content: center; gap: 7px; color: var(--mo-muted); }
 .contextual-loading span { width: 9px; height: 9px; border-radius: 50%; background: var(--mo-accent); animation: contextual-pulse 900ms infinite alternate; }
 .contextual-loading span:nth-child(2) { animation-delay: 180ms; }
 .contextual-loading span:nth-child(3) { animation-delay: 360ms; }
-.contextual-loading p { grid-column: 1 / -1; margin: 9px 0 0; font-size: 12px; }
+.contextual-loading p { width: min(100%, 360px); margin: 9px 0 0; font-size: 12px; text-align: center; }
 .contextual-error { margin: 0; color: #e7b0b0; font-size: 13px; line-height: 1.45; }
 .contextual-result { display: grid; gap: 11px; }
 .contextual-result > section { padding: 13px 14px; border: 1px solid var(--mo-border); border-radius: 13px; background: color-mix(in srgb, var(--mo-bg) 94%, var(--mo-accent)); }
@@ -278,7 +296,17 @@ button.import-button { color: inherit; }
 .contextual-library-card:hover, .contextual-library-card:has(.contextual-library-open:focus-visible), .contextual-library-card.is-active { border-color: var(--mo-accent); }
 .contextual-library-card.is-active { background: color-mix(in srgb, var(--mo-panel) 92%, var(--mo-accent)); }
 .contextual-library-open { display: grid; min-width: 0; gap: 5px; padding: 14px 12px 14px 16px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.contextual-library-play { width: 46px; height: 46px; margin-right: 12px; border-color: color-mix(in srgb, var(--mo-accent) 48%, var(--mo-border)); color: var(--mo-bright); }
+.contextual-library-actions { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 12px; }
+.contextual-library-play { width: 46px; height: 46px; border-color: color-mix(in srgb, var(--mo-accent) 48%, var(--mo-border)); color: var(--mo-bright); }
+.contextual-library-delete { width: 46px; height: 46px; border-color: transparent; color: var(--mo-muted); opacity: 0.72; }
+.contextual-library-delete:hover, .contextual-library-delete:focus-visible { border-color: var(--mo-border); color: var(--mo-text); opacity: 1; outline: none; }
+.contextual-delete-confirm { width: min(92vw, 420px); padding: 22px; border: 1px solid color-mix(in srgb, var(--mo-accent) 35%, var(--mo-border)); border-radius: 18px; background: var(--mo-panel); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55); }
+.contextual-delete-confirm h2 { margin: 0 0 9px; color: var(--mo-text); font-size: 20px; }
+.contextual-delete-confirm > p:not(.eyebrow):not(.contextual-delete-error) { margin: 0; color: var(--mo-muted); line-height: 1.5; }
+.contextual-delete-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 20px; }
+.contextual-delete-actions button { min-height: 40px; padding: 0 14px; border: 1px solid var(--mo-border); border-radius: 10px; background: var(--mo-bg); color: var(--mo-text); cursor: pointer; }
+.contextual-delete-actions button.danger { border-color: color-mix(in srgb, var(--mo-accent) 45%, var(--mo-border)); background: color-mix(in srgb, var(--mo-accent) 12%, var(--mo-bg)); color: var(--mo-bright); }
+.contextual-delete-error { margin: 12px 0 0; color: var(--mo-bright); font-size: 13px; }
 .contextual-library-fragment { color: var(--mo-bright); font-family: var(--reader-font-family), "Noto Sans CJK SC", sans-serif; font-size: 18px; line-height: 1.55; }
 .contextual-library-meta { color: var(--mo-muted); font-size: 11px; }
 .contextual-library-summary { color: var(--mo-text); font-size: 13px; line-height: 1.45; }
@@ -1107,7 +1135,9 @@ button.import-button { color: inherit; }
   .contextual-library-tools label { display: grid; grid-template-columns: 1fr; gap: 3px; }
   .contextual-library-tools select { width: 100%; max-width: none; }
   .contextual-library-open { padding: 12px 8px 12px 13px; }
-  .contextual-library-play { width: 44px; height: 44px; margin-right: 9px; }
+  .contextual-library-actions { margin: 9px; gap: 6px; }
+  .contextual-library-play { width: 44px; height: 44px; }
+  .contextual-library-delete { width: 44px; height: 44px; }
   .reader-hud strong { font-size: 28px; }
   .hud-pinyin, .hud-meaning { font-size: 16px; }
   input, select, button { font-size: max(16px, 1em); }

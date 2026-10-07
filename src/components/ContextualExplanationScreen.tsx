@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { contextualExplanationKey } from '../domain/contextual-audio';
 import type { ContextualExplanation } from '../domain/contextual-explanation';
 import { buildContextualLibraryItems, queryContextualLibrary, type ContextualLibraryAudioFilter, type ContextualLibraryItem, type ContextualLibrarySort } from '../domain/contextual-library';
-import { loadAllContextualActivity, loadAllContextualAudio, loadAllContextualExplanations, recordContextualActivity } from '../services/enrichment-storage';
+import { deleteContextualExplanation, loadAllContextualActivity, loadAllContextualAudio, loadAllContextualExplanations, recordContextualActivity } from '../services/enrichment-storage';
 import { UiIcon } from './UiIcon';
 
 interface ContextualExplanationScreenProps {
@@ -20,6 +20,8 @@ export function ContextualExplanationScreen({ refreshToken, onBack, onOpen }: Co
   const [audioFilter, setAudioFilter] = useState<ContextualLibraryAudioFilter>('all');
   const [sort, setSort] = useState<ContextualLibrarySort>('recent');
   const [playback, setPlayback] = useState<{ key: string; status: 'playing' | 'paused' | 'ended' } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ContextualLibraryItem | null>(null);
+  const [deleteError, setDeleteError] = useState('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
 
@@ -76,6 +78,23 @@ export function ContextualExplanationScreen({ refreshToken, onBack, onOpen }: Co
     updateActivity(key, { ...item.activity, viewCount: item.activity.viewCount + 1, lastViewedAt: occurredAt });
     void recordContextualActivity(item.explanation, 'view', occurredAt).then((activity) => updateActivity(key, activity)).catch(() => undefined);
     onOpen(item.explanation);
+  }
+
+  function requestDelete(item: ContextualLibraryItem): void {
+    setDeleteError('');
+    setPendingDelete(item);
+  }
+
+  async function confirmDelete(): Promise<void> {
+    if (!pendingDelete) return;
+    try {
+      stopAudio();
+      await deleteContextualExplanation(pendingDelete.explanation);
+      setItems((current) => current.filter((candidate) => candidate !== pendingDelete));
+      setPendingDelete(null);
+    } catch (reason) {
+      setDeleteError(reason instanceof Error ? reason.message : 'No se pudo eliminar la explicación.');
+    }
   }
 
   async function toggleAudio(item: ContextualLibraryItem): Promise<void> {
@@ -146,10 +165,25 @@ export function ContextualExplanationScreen({ refreshToken, onBack, onOpen }: Co
               <span className="contextual-library-meta">{item.explanation.targetWord ? `Palabra: ${item.explanation.targetWord}` : 'Fragmento completo'} · {new Date(item.explanation.generation.generatedAt).toLocaleDateString()} · {item.activity.audioPlayCount} escuchas · {item.activity.viewCount} vistas</span>
               <span className="contextual-library-summary">{item.explanation.naturalMeaningEs}</span>
             </button>
-            {item.audio && <button className="icon-button icon-with-svg contextual-library-play" type="button" onClick={() => void toggleAudio(item)} aria-label={label} title={label}><UiIcon name={audioIcon(item)}/></button>}
+            <div className="contextual-library-actions">
+              {item.audio && <button className="icon-button icon-with-svg contextual-library-play" type="button" onClick={() => void toggleAudio(item)} aria-label={label} title={label}><UiIcon name={audioIcon(item)}/></button>}
+              <button className="icon-button icon-with-svg contextual-library-delete" type="button" onClick={() => requestDelete(item)} aria-label="Eliminar explicación" title="Eliminar explicación"><UiIcon name="trash"/></button>
+            </div>
           </article>;
         })}
       </div>
+      {pendingDelete && <div className="settings-backdrop" role="presentation" onClick={() => setPendingDelete(null)}>
+        <section className="contextual-delete-confirm" role="dialog" aria-modal="true" aria-labelledby="contextual-delete-title" onClick={(event) => event.stopPropagation()}>
+          <p className="eyebrow">CONTENIDO GUARDADO</p>
+          <h2 id="contextual-delete-title">¿Eliminar esta explicación?</h2>
+          <p>También se borrarán su audio y sus estadísticas locales.</p>
+          {deleteError && <p className="contextual-delete-error" role="alert">{deleteError}</p>}
+          <div className="contextual-delete-actions">
+            <button type="button" onClick={() => setPendingDelete(null)}>Cancelar</button>
+            <button className="danger" type="button" onClick={() => void confirmDelete()}>Eliminar</button>
+          </div>
+        </section>
+      </div>}
     </section>
   );
 }

@@ -205,3 +205,26 @@ export async function loadContextualExplanation(fragment: string, targetWord: st
     database.close();
   }
 }
+
+export async function deleteContextualExplanation(explanation: ContextualExplanation): Promise<void> {
+  const explanationKey = contextualExplanationKey(explanation.fragment, explanation.targetWord);
+  const database = await openMoReaderDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction([
+        DATABASE_STORES.contextualExplanations,
+        DATABASE_STORES.contextualAudio,
+        DATABASE_STORES.contextualActivity,
+      ], 'readwrite');
+      transaction.objectStore(DATABASE_STORES.contextualExplanations).delete(explanationKey);
+      transaction.objectStore(DATABASE_STORES.contextualAudio).delete(explanationKey);
+      transaction.objectStore(DATABASE_STORES.contextualActivity).delete(explanationKey);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error('No se pudo eliminar la explicación contextual.'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('La eliminación de la explicación fue cancelada.'));
+    });
+  } finally {
+    database.close();
+  }
+  markBackupDirty();
+}

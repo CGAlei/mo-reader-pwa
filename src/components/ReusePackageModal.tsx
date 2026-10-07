@@ -30,7 +30,7 @@ async function copyText(text: string): Promise<void> {
   if (!copied) throw new Error('El navegador no permitió copiar.');
 }
 
-const DEFAULT_OPTIONS: ReusePackageOptions = { workType: 'story', topicMode: 'distant', difficulty: 'same', includeTranslation: true, includeNewVocabulary: true };
+const DEFAULT_OPTIONS: ReusePackageOptions = { workType: 'story', topicMode: 'distant', difficulty: 'same', includeTranslation: false, includeNewVocabulary: false };
 
 const DRAFT_STAGE_LABELS: Record<NonNullable<GeneratedSessionDraft['stage']>, string> = {
   'text-generated': 'Texto generado, pendiente de aprobación',
@@ -68,6 +68,7 @@ export function ReusePackageModal({ records, reviewWords, parsed, sessionName, i
   const [options, setOptions] = useState<ReusePackageOptions>(DEFAULT_OPTIONS);
   const [status, setStatus] = useState('');
   const [showPreview, setShowPreview] = useState(false);
+  const [editedPrompt, setEditedPrompt] = useState<string | null>(null);
   const [showWordPicker, setShowWordPicker] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [derivedName, setDerivedName] = useState(() => `${effectiveSessionName || 'Misión'} · hija`);
@@ -79,6 +80,7 @@ export function ReusePackageModal({ records, reviewWords, parsed, sessionName, i
     return needle ? candidates.filter((item) => `${item.word} ${item.pinyin} ${item.meaning}`.toLocaleLowerCase().includes(needle)) : candidates;
   }, [candidates, search]);
   const promptPackage = useMemo(() => selectedCandidates.length ? createReusePromptPackage({ sessionName: effectiveSessionName, parsed: effectiveParsed, vocabulary: selectedCandidates, options }) : null, [effectiveParsed, effectiveSessionName, options, selectedCandidates]);
+  const promptText = editedPrompt ?? promptPackage?.prompt ?? '';
   const quality = useMemo(() => ({
     pinyin: selectedCandidates.filter((item) => item.pinyin).length,
     meaning: selectedCandidates.filter((item) => item.meaning).length,
@@ -134,6 +136,19 @@ export function ReusePackageModal({ records, reviewWords, parsed, sessionName, i
     catch (reason) { setStatus(`${reason instanceof Error ? reason.message : 'No se pudo copiar.'} Inténtalo de nuevo.`); }
   }
 
+  async function pastePrompt(): Promise<void> {
+    try {
+      if (!navigator.clipboard?.readText) throw new Error('El navegador no permite leer el portapapeles.');
+      const pasted = (await navigator.clipboard.readText()).trim();
+      if (!pasted) throw new Error('El portapapeles está vacío.');
+      setEditedPrompt(pasted);
+      setShowPreview(true);
+      setStatus('Prompt completo pegado. Puedes revisarlo o editarlo antes de crear la sesión.');
+    } catch (reason) {
+      setStatus(`${reason instanceof Error ? reason.message : 'No se pudo pegar el prompt.'} Puedes tocar el área y pegarlo manualmente.`);
+    }
+  }
+
   async function generateSession(): Promise<void> {
     if (!promptPackage || !onGenerateSession) return;
     if (recoverableDraft) {
@@ -143,7 +158,7 @@ export function ReusePackageModal({ records, reviewWords, parsed, sessionName, i
     setGenerating(true);
     setStatus('Generando texto chino y preparando la sesión…');
     try {
-      await onGenerateSession(promptPackage.prompt, derivedName, setStatus);
+      await onGenerateSession(promptText, derivedName, setStatus);
       const pending = await loadGeneratedSessionDraft();
       setRecoverableDraft(pending);
       setStatus(pending ? 'La sesión quedó guardada para continuarla. No se iniciará otra hasta resolverla.' : 'Sesión creada y cargada.');
@@ -240,14 +255,10 @@ export function ReusePackageModal({ records, reviewWords, parsed, sessionName, i
 
           <section className="reuse-options">
             {onGenerateSession && <label className="reuse-name reuse-full">Nombre de la sesión hija<input type="text" value={derivedName} onChange={(event) => setDerivedName(event.currentTarget.value)} placeholder="Ejemplo: El silencio y la memoria" /></label>}
-            <label className="reuse-work">Tipo de texto<select value={options.workType} onChange={(event) => setOptions({ ...options, workType: event.currentTarget.value as ReuseWorkType })}><option value="story">Obra continua por escenas</option><option value="series">Serie de textos conectados</option><option value="dialogue">Ensayo dialogado</option>{useReference && <option value="linguistic-analysis">Análisis lingüístico</option>}</select></label>
-            <label className="reuse-context">Contexto nuevo<select value={options.topicMode} disabled={options.workType === 'linguistic-analysis'} onChange={(event) => setOptions({ ...options, topicMode: event.currentTarget.value as ReuseTopicMode })}>{options.workType === 'linguistic-analysis' ? <option value={options.topicMode}>Analizar texto original</option> : <><option value="distant">{useReference ? 'Alejado del texto original' : 'Tema completamente nuevo'}</option><option value="proposed">Que la IA proponga</option><option value="manual">Tema escrito por mí</option></>}</select></label>
+            <label className="reuse-work">Tipo de texto<select value={options.workType} onChange={(event) => setOptions({ ...options, workType: event.currentTarget.value as ReuseWorkType })}><option value="story">Obra continua por escenas</option><option value="series">Serie de textos conectados</option><option value="dialogue">Ensayo dialogado</option>{useReference && <><option value="linguistic-analysis">Análisis lingüístico</option><option value="third-person-analysis">Análisis en tercera persona</option></>}</select></label>
+            <label className="reuse-context">Contexto nuevo<select value={options.topicMode} disabled={options.workType === 'linguistic-analysis' || options.workType === 'third-person-analysis'} onChange={(event) => setOptions({ ...options, topicMode: event.currentTarget.value as ReuseTopicMode })}>{options.workType === 'linguistic-analysis' || options.workType === 'third-person-analysis' ? <option value={options.topicMode}>Analizar texto original</option> : <><option value="distant">{useReference ? 'Alejado del texto original' : 'Tema completamente nuevo'}</option><option value="proposed">Que la IA proponga</option><option value="manual">Tema escrito por mí</option></>}</select></label>
             {options.workType !== 'linguistic-analysis' && options.topicMode === 'manual' && <label className="reuse-topic">Tema<input type="text" value={options.topic ?? ''} onChange={(event) => setOptions({ ...options, topic: event.currentTarget.value })} placeholder="Ejemplo: una ciudad que pierde la memoria" /></label>}
             <label className="reuse-difficulty">Dificultad<select value={options.difficulty} onChange={(event) => setOptions({ ...options, difficulty: event.currentTarget.value as ReusePackageOptions['difficulty'] })}><option value="same">{useReference ? 'Similar al original' : 'Intermedia natural'}</option><option value="intermediate">Intermedia</option><option value="advanced">Avanzada</option></select></label>
-            <div className="reuse-check-row">
-              <label className="reuse-check"><input type="checkbox" checked={options.includeTranslation} onChange={(event) => setOptions({ ...options, includeTranslation: event.currentTarget.checked })}/>Traducción española</label>
-              <label className="reuse-check"><input type="checkbox" checked={options.includeNewVocabulary} onChange={(event) => setOptions({ ...options, includeNewVocabulary: event.currentTarget.checked })}/>Listar vocabulario nuevo</label>
-            </div>
           </section>
 
           <button className="reuse-vocabulary-summary" type="button" onClick={() => setShowWordPicker(true)}>
@@ -257,10 +268,11 @@ export function ReusePackageModal({ records, reviewWords, parsed, sessionName, i
           </button>
 
           <button className="reuse-preview-toggle" type="button" disabled={!promptPackage} onClick={() => setShowPreview((value) => !value)}>{showPreview ? 'Ocultar prompt' : 'Previsualizar prompt completo'}</button>
-          {showPreview && promptPackage && <textarea className="reuse-preview" readOnly value={promptPackage.prompt} aria-label="Vista previa del prompt" />}
+          {showPreview && promptPackage && <textarea className="reuse-preview" value={promptText} onChange={(event) => setEditedPrompt(event.currentTarget.value)} aria-label="Prompt completo editable" />}
           <div className="reuse-action-stack">
-            {onGenerateSession && <button className="reuse-generate-action" type="button" disabled={!promptPackage || generating || Boolean(recoverableDraft)} onClick={() => void generateSession()}>{generating ? 'Creando sesión…' : recoverableDraft ? 'Primero resuelve la sesión pendiente' : 'Crear sesión con ElevenLabs'}</button>}
-            <button className="reuse-copy-action" type="button" disabled={!promptPackage || generating} onClick={() => promptPackage && void copy('Prompt completo', promptPackage.prompt)}>Copiar prompt completo</button>
+            {onGenerateSession && <button className="reuse-generate-action" type="button" disabled={!promptText || generating || Boolean(recoverableDraft)} onClick={() => void generateSession()}>{generating ? 'Creando sesión…' : recoverableDraft ? 'Primero resuelve la sesión pendiente' : 'Crear sesión con ElevenLabs'}</button>}
+            <button className="reuse-copy-action" type="button" disabled={!promptText || generating} onClick={() => void copy('Prompt completo', promptText)}>Copiar prompt completo</button>
+            <button className="reuse-copy-action" type="button" disabled={generating} onClick={() => void pastePrompt()}>Pegar prompt completo</button>
           </div>
           {status && <div className={`reuse-status${generating ? ' generating' : ''}`} role="status" title={status}>{generating && <span className="reuse-status-dot" aria-hidden="true"/>}<span>{status}</span></div>}
         </div>

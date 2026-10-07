@@ -45,5 +45,5 @@ export const KaraokePerformanceMonitor = memo(function KaraokePerformanceMonitor
   }, [enabled, playing]);
 
   if (!enabled) return null;
-  return <output className="performance-monitor" aria-live="off">{sample.fps} FPS · {sample.slowFrames} lentos · {renderedWords} palabras</output>;
+  return <output className="performance-monitor" aria-live="off">{sample.fps} FPS · {sample.slowFrames} lentos · {renderedWords} unidades de karaoke</output>;
 });

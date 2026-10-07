@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 interface UiIconProps {
-  name: 'menu' | 'select' | 'export' | 'collection' | 'order' | 'quantity' | 'visibility' | 'type' | 'explanation' | 'settings' | 'audio-generate' | 'play' | 'pause' | 'replay' | 'loading';
+  name: 'menu' | 'select' | 'export' | 'collection' | 'order' | 'quantity' | 'visibility' | 'type' | 'explanation' | 'settings' | 'audio-generate' | 'play' | 'pause' | 'replay' | 'trash' | 'loading';
 }
 
 const paths: Record<UiIconProps['name'], ReactNode> = {
@@ -19,6 +19,7 @@ const paths: Record<UiIconProps['name'], ReactNode> = {
   play: <path d="m8 5 11 7-11 7V5Z"/>,
   pause: <><path d="M9 5v14M15 5v14"/></>,
   replay: <><path d="M20 11a8 8 0 1 0-2.35 5.65"/><path d="M20 5v6h-6"/></>,
+  trash: <><path d="M4 7h16M10 11v5M14 11v5"/><path d="m6 7 1 14h10l1-14M9 7V4h6v3"/></>,
   loading: <><path d="M12 3a9 9 0 0 1 9 9"/><path d="M12 21a9 9 0 0 1-9-9"/></>,
 };
 

@@ -55,8 +55,7 @@ export function UploadedAudioSessionModal({ onClose, onCreate }: UploadedAudioSe
           <button className="icon-button" type="button" disabled={creating} onClick={onClose} aria-label="Cerrar">×</button>
         </header>
         <div className="reuse-package-body">
-          <p className="reuse-status">Si agregas el texto chino exacto, ElevenLabs solo alineará el audio. Si lo dejas vacío, transcribirá el MP3 y usará sus timestamps por palabra.</p>
-          <p className="reuse-status"><strong>Destino automático:</strong> Nuevas generaciones → Importado. Podrás clasificar la sesión por tema después.</p>
+          <p className="reuse-status">Texto chino exacto (opcional). Si no lo pegas, ElevenLabs transcribirá el MP3.</p>
           <label className="upload-file-row">Audio MP3<input ref={audioInput} type="file" accept=".mp3,audio/mpeg" onChange={(event) => setAudio(event.currentTarget.files?.[0] ?? null)} /></label>
           <label className="upload-field">Texto chino exacto · opcional<textarea value={text} onChange={(event) => setText(event.currentTarget.value)} placeholder="Pégalo aquí si ya lo tienes. Si lo dejas vacío, ElevenLabs transcribirá el audio." /></label>
           <label className="upload-field">Nombre de la sesión<input type="text" value={name} onChange={(event) => setName(event.currentTarget.value)} placeholder={audio?.name.replace(/\.[^.]+$/, '') || 'Nombre de la sesión'} /></label>

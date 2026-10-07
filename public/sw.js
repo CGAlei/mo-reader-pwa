@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mo-reader-shell-v56';
+const CACHE_NAME = 'mo-reader-shell-v57';
 const SHELL = ['/index.html', '/manifest.webmanifest', '/icons/mo-reader-192.png', '/icons/mo-reader-512.png'];
 
 self.addEventListener('install', (event) => {
