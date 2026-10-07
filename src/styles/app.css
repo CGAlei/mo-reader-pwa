@@ -173,7 +173,7 @@ button.import-button { color: inherit; }
 .error { border-color: rgba(239, 119, 107, 0.45); color: #ffc2ba; }
 .update-banner {
   position: fixed;
-  z-index: 19;
+  z-index: 120;
   right: max(14px, env(safe-area-inset-right));
   bottom: max(14px, env(safe-area-inset-bottom));
   left: max(14px, env(safe-area-inset-left));

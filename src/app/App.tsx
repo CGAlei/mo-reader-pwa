@@ -512,13 +512,27 @@ export function App() {
   }, [displayedHudEntry, targetHudEntry]);
 
   useEffect(() => {
-    const onUpdate = (event: Event) => {
-      const registration = (event as CustomEvent<ServiceWorkerRegistration>).detail;
-      setUpdateRegistration(registration);
+    if (!('serviceWorker' in navigator)) return;
+    let cancelled = false;
+    const keepWaitingUpdateVisible = (registration?: ServiceWorkerRegistration) => {
+      if (!cancelled && registration?.waiting) setUpdateRegistration(registration);
     };
+    const refreshWaitingUpdate = () => {
+      void navigator.serviceWorker.getRegistration().then(keepWaitingUpdateVisible).catch(() => undefined);
+    };
+    const onUpdate = (event: Event) => keepWaitingUpdateVisible((event as CustomEvent<ServiceWorkerRegistration>).detail);
+    const onVisibilityChange = () => { if (document.visibilityState === 'visible') refreshWaitingUpdate(); };
     window.addEventListener('mo-reader:update-ready', onUpdate);
-    return () => window.removeEventListener('mo-reader:update-ready', onUpdate);
-  }, []);
+    window.addEventListener('pageshow', refreshWaitingUpdate);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    refreshWaitingUpdate();
+    return () => {
+      cancelled = true;
+      window.removeEventListener('mo-reader:update-ready', onUpdate);
+      window.removeEventListener('pageshow', refreshWaitingUpdate);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [activeSession?.id]);
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
@@ -1266,8 +1280,9 @@ export function App() {
     });
   }
 
-  function applyUpdate() {
-    updateRegistration?.waiting?.postMessage({ type: 'SKIP_WAITING' });
+  async function applyUpdate(): Promise<void> {
+    const registration = updateRegistration ?? await navigator.serviceWorker.getRegistration();
+    registration?.waiting?.postMessage({ type: 'SKIP_WAITING' });
   }
 
   const onWordSingleTap = useCallback((index: number) => {
@@ -1733,7 +1748,7 @@ export function App() {
       {loading && <div className="message">{loading}</div>}
       {error && <div className="message error">{error}</div>}
       {needsLibraryPermission && <div className="message reconnect-message"><span>Chrome necesita permiso para volver a abrir tu biblioteca.</span><button onClick={() => void reconnectDirectory()}>Reconectar</button></div>}
-      {updateRegistration && <div className="update-banner"><span>Nueva versión disponible.</span><button onClick={applyUpdate}>Actualizar ahora</button></div>}
+      {updateRegistration && <div className="update-banner" role="status"><span>Nueva versión disponible.</span><button onClick={() => void applyUpdate()}>Actualizar ahora</button></div>}
 
       {screen === 'reader' && libraryOpen && (
         <div className="panel-backdrop" onClick={() => activeSession && setLibraryOpen(false)}>
