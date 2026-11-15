@@ -101,6 +101,7 @@ describe('ElevenLabs v4 requests', () => {
     expect(timed.audio.size).toBeGreaterThan(256);
     expect(alignment.words[0]).toMatchObject({ text: '我们', start: 0, end: 0.5 });
     expect(fetchMock.mock.calls[0][0]).toContain('/with-timestamps');
+    expect(fetchMock.mock.calls[0][0]).toContain('output_format=mp3_24000_48');
     expect(fetchMock.mock.calls[1][0]).toContain('/forced-alignment');
   });
 

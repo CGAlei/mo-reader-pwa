@@ -5,6 +5,10 @@ import { createTimedRequestSignal } from './request-safety';
 
 const API_BASE = 'https://api.elevenlabs.io/v1';
 const VOICES_API = 'https://api.elevenlabs.io/v2/voices?page_size=100';
+// 24 kHz / 48 kbps mono: el mismo formato que usa Azure Speech. Para voz es
+// suficiente y ocupa 2.67× menos que el formato por defecto de ElevenLabs
+// (mp3_44100_128).
+const OUTPUT_FORMAT = 'mp3_24000_48';
 const STANDARD_TIMEOUT_MS = 120_000;
 const AUDIO_PROCESSING_TIMEOUT_MS = 300_000;
 
@@ -216,7 +220,7 @@ export async function synthesizeSessionWithAlignment(text: string, settings: AiS
   const progressTimer = setInterval(() => onProgress?.('ElevenLabs sigue generando el audio; todavía no hay un porcentaje disponible…'), 15_000);
   console.info('[Mo Reader] ElevenLabs TTS: iniciando (' + clean.length + ' caracteres, voz ' + settings.elevenLabsVoiceId.trim() + ').');
   try {
-    const response = await fetch(`${API_BASE}/text-to-speech/${encodeURIComponent(settings.elevenLabsVoiceId.trim())}/with-timestamps`, {
+    const response = await fetch(`${API_BASE}/text-to-speech/${encodeURIComponent(settings.elevenLabsVoiceId.trim())}/with-timestamps?output_format=${OUTPUT_FORMAT}`, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'xi-api-key': apiKey.trim() },
       body: JSON.stringify(buildElevenLabsTimestampedSpeechBody(clean, settings)),
@@ -324,7 +328,7 @@ export async function synthesizeChineseText(text: string, settings: AiSettings, 
   if (!clean) throw new Error('La explicación china está vacía.');
   const request = createTimedRequestSignal(signal, STANDARD_TIMEOUT_MS);
   try {
-    const response = await fetch(`${API_BASE}/text-to-speech/${encodeURIComponent(settings.elevenLabsVoiceId.trim())}`, {
+    const response = await fetch(`${API_BASE}/text-to-speech/${encodeURIComponent(settings.elevenLabsVoiceId.trim())}?output_format=${OUTPUT_FORMAT}`, {
       method: 'POST',
       headers: { Accept: 'audio/mpeg', 'Content-Type': 'application/json', 'xi-api-key': apiKey.trim() },
       body: JSON.stringify(buildElevenLabsSpeechBody(clean, settings)),
