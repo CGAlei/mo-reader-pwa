@@ -11,6 +11,8 @@ interface ListeningScreenProps {
   loading: boolean;
   onBack(): void;
   onSwitchCards(): void;
+  onSwitchCollocations?(): void;
+  onSwitchTutor?(): void;
   onLoadAudio(word: string): Promise<Blob | null>;
   sessionContext?: {
     id: string;
@@ -35,7 +37,7 @@ function formatAvailability(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
-export function ListeningScreen({ records, loading, onBack, onSwitchCards, onLoadAudio, sessionContext }: ListeningScreenProps) {
+export function ListeningScreen({ records, loading, onBack, onSwitchCards, onSwitchCollocations, onSwitchTutor, onLoadAudio, sessionContext }: ListeningScreenProps) {
   const isSessionPreview = Boolean(sessionContext);
   const [settings, setSettings] = useState(loadListeningSettings);
   const [session, setSession] = useState<ListeningSessionRecord | null>(() => sessionContext ? loadSessionPreviewListeningSession(sessionContext.id) : loadCurrentListeningSession());
@@ -376,7 +378,7 @@ export function ListeningScreen({ records, loading, onBack, onSwitchCards, onLoa
     <section className={`srs-screen listening-screen${sessionContext ? ' session-preview-screen' : ''}`} aria-labelledby="listening-title">
       <audio ref={audioRef} preload="auto" onEnded={onEnded} onTimeUpdate={onTimeUpdate} onSeeking={() => { seekingRef.current = true; }} onSeeked={(event) => { seekingRef.current = false; if (trackRef.current) trackRef.current.lastTime = event.currentTarget.currentTime; }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
       <header className="srs-header"><button className="icon-button" type="button" onClick={onBack} aria-label={sessionContext ? 'Volver a la biblioteca' : 'Volver al lector'}>‹</button><div><p className="eyebrow">{sessionContext ? 'ANTES DE LEER' : 'MEMORIA'}</p><h1 id="listening-title">{sessionContext?.name ?? 'Repaso'}</h1></div><span className="word-result-count">{queue.length}</span></header>
-      {!sessionContext && <div className="review-mode-switch" role="tablist" aria-label="Modo de repaso"><button type="button" role="tab" aria-selected="false" onClick={onSwitchCards}>Tarjetas</button><button className="active" type="button" role="tab" aria-selected="true">Escucha</button></div>}
+      {!sessionContext && <div className="review-mode-switch" role="tablist" aria-label="Modo de repaso"><button type="button" role="tab" aria-selected="false" onClick={onSwitchCards}>Tarjetas</button><button className="active" type="button" role="tab" aria-selected="true">Escucha</button>{onSwitchCollocations && <button type="button" role="tab" aria-selected="false" onClick={onSwitchCollocations}>Compuestos</button>}{onSwitchTutor && <button type="button" role="tab" aria-selected="false" onClick={onSwitchTutor}>Tutor</button>}</div>}
       <div className="srs-overview listening-overview"><div><strong>{sessionContext ? queue.length : records.filter((record) => record.hasAudio).length}</strong><span>{sessionContext ? 'de la sesión' : 'con audio'}</span></div><div><strong>{queue.filter((record) => record.favorite).length}</strong><span>favoritas</span></div><div><strong>{listenedToday}</strong><span>hoy</span></div></div>
       {sessionContext && <div className="session-listening-words" aria-label="Palabras guardadas de esta sesión">{queue.map((record) => <span lang="zh-CN" key={record.word}>{record.word}</span>)}</div>}
       {!sessionContext && <div className="listening-setup">

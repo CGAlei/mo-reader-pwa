@@ -5,9 +5,12 @@ export type WordStateFilter = 'all' | 'review' | 'favorite' | 'archived' | 'igno
 export type WordSort = 'recent' | 'interest' | 'added';
 export type WordSyllableFilter = 'all' | 'mono' | 'bi' | 'triPlus';
 export type WordTypeFilter = 'all' | 'noun' | 'audio';
+export type WordContentFilter = 'all' | 'audio' | 'collocations' | 'tutor';
 export type SortDirection = 'asc' | 'desc';
 
 const UMLAUTS = /[üǖǘǚǜ]/g;
+const HAN_ONLY = /^[\u3400-\u9fff]+$/;
+const MAX_FREE_LOOKUP_LENGTH = 20;
 
 function compact(value: string): string {
   return value.toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s'’·-]+/g, '');
@@ -42,6 +45,13 @@ export function matchesWordSearch(record: WordRecord, query: string): boolean {
     || pinyinSearchAliases(record.pinyin).some((candidate) => queryAliases.some((needle) => candidate.includes(needle)));
 }
 
+export function isFreeLookupQuery(query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return false;
+  if ([...trimmed].length > MAX_FREE_LOOKUP_LENGTH) return false;
+  return HAN_ONLY.test(trimmed);
+}
+
 export function periodStart(period: WordPeriod, now: Date): number | null {
   if (period === 'all') return null;
   if (period === 'today') return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -58,6 +68,9 @@ export interface WordCollectionQuery {
   partOfSpeech?: WordPartOfSpeech | 'all';
   syllables?: WordSyllableFilter;
   wordType?: WordTypeFilter;
+  content?: WordContentFilter;
+  collocationWords?: ReadonlySet<string>;
+  tutorWords?: ReadonlySet<string>;
   reviewWords?: ReadonlySet<string>;
 }
 
@@ -74,6 +87,9 @@ export function queryWordRecords(records: readonly WordRecord[], query: WordColl
     if (query.partOfSpeech && query.partOfSpeech !== 'all' && !record.partOfSpeech.includes(query.partOfSpeech)) return false;
     if (query.wordType === 'noun' && !record.partOfSpeech.includes('noun')) return false;
     if (query.wordType === 'audio' && !record.hasAudio) return false;
+    if (query.content === 'audio' && !record.hasAudio) return false;
+    if (query.content === 'collocations' && !query.collocationWords?.has(record.word)) return false;
+    if (query.content === 'tutor' && !query.tutorWords?.has(record.word)) return false;
     if (query.syllables && query.syllables !== 'all') {
       const syllables = pinyinSyllableCount(record);
       if (query.syllables === 'mono' && syllables !== 1) return false;

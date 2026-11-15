@@ -1,18 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PART_OF_SPEECH_LABELS, type WordCollectionStatus, type WordRecord } from '../domain/enrichment';
-import { queryWordRecords, type SortDirection, type WordPeriod, type WordSort, type WordStateFilter, type WordSyllableFilter } from '../domain/word-collection';
+import { isFreeLookupQuery, matchesWordSearch, queryWordRecords, type SortDirection, type WordContentFilter, type WordPeriod, type WordSort, type WordStateFilter, type WordSyllableFilter } from '../domain/word-collection';
 import { firstMeanings } from '../domain/hud';
 import { UiIcon } from './UiIcon';
+import { WordAudioSheet } from './WordAudioSheet';
 
 interface WordCollectionScreenProps {
   records: WordRecord[];
   reviewWords: Set<string>;
+  collocationWords: ReadonlySet<string>;
+  tutorWords: ReadonlySet<string>;
+  collocationAudioWords: ReadonlySet<string>;
+  tutorAudioWords: ReadonlySet<string>;
+  collectionAudio: { word: string; type: 'insight' | 'collocation' | 'tutor'; key: string } | null;
   loading: boolean;
   playingWord: string | null;
   onBack(): void;
   onOpen(record: WordRecord): void;
+  onConsultWord(hanzi: string): void;
   onToggleFavorite(record: WordRecord): Promise<void>;
-  onPlay(record: WordRecord): void;
+  onPlayInsightAudio(word: string): void;
+  onPlayCollocationAudio(key: string, word: string): void;
+  onPlayTutorAudio(key: string, word: string): void;
   onUpdateOrganization(record: WordRecord, tags: string[], status: WordCollectionStatus): Promise<void>;
   onDelete(record: WordRecord): Promise<void>;
   canClassify: boolean;
@@ -37,15 +46,17 @@ function normalizedTags(value: string): string[] {
   return [...new Set(value.split(',').map((tag) => tag.trim()).filter(Boolean))].slice(0, 12);
 }
 
-export function WordCollectionScreen({ records, reviewWords, loading, playingWord, onBack, onOpen, onToggleFavorite, onPlay, onUpdateOrganization, onDelete, canClassify, onClassify, onToggleReview, onCreateMission }: WordCollectionScreenProps) {
+export function WordCollectionScreen({ records, reviewWords, collocationWords, tutorWords, collocationAudioWords, tutorAudioWords, collectionAudio, loading, playingWord, onBack, onOpen, onConsultWord, onToggleFavorite, onPlayInsightAudio, onPlayCollocationAudio, onPlayTutorAudio, onUpdateOrganization, onDelete, canClassify, onClassify, onToggleReview, onCreateMission }: WordCollectionScreenProps) {
   const [search, setSearch] = useState('');
   const [period, setPeriod] = useState<WordPeriod>('30d');
   const [state, setState] = useState<WordStateFilter>('all');
+  const [content, setContent] = useState<WordContentFilter>('all');
   const [sort, setSort] = useState<WordSort>('recent');
   const [direction, setDirection] = useState<SortDirection>('desc');
   const [syllables, setSyllables] = useState<WordSyllableFilter>('all');
   const [selectedWords, setSelectedWords] = useState<Set<string>>(new Set());
   const [selectionMode, setSelectionMode] = useState(false);
+  const [audioSheetRecord, setAudioSheetRecord] = useState<WordRecord | null>(null);
   const [bulkActionsOpen, setBulkActionsOpen] = useState(false);
   const [batchActionBusy, setBatchActionBusy] = useState(false);
   const [actionRecord, setActionRecord] = useState<WordRecord | null>(null);
@@ -59,7 +70,10 @@ export function WordCollectionScreen({ records, reviewWords, loading, playingWor
   const holdRef = useRef<{ pointerId: number; timer: number } | null>(null);
   const suppressOpenRef = useRef(false);
   const batchStopRef = useRef(false);
-  const visible = useMemo(() => queryWordRecords(records, { search, period, state, sort, direction, syllables, reviewWords }), [direction, period, records, reviewWords, search, sort, state, syllables]);
+  const visible = useMemo(() => queryWordRecords(records, { search, period, state, content, sort, direction, syllables, collocationWords, tutorWords, reviewWords }), [collocationWords, content, direction, period, records, reviewWords, search, sort, state, syllables, tutorWords]);
+  const normalizedSearch = search.trim();
+  const hasRecordMatch = useMemo(() => records.some((record) => matchesWordSearch(record, search)), [records, search]);
+  const canConsultWord = isFreeLookupQuery(search) && !hasRecordMatch;
   const selected = useMemo(() => visible.filter((record) => selectedWords.has(record.word)), [selectedWords, visible]);
   const classifiable = useMemo(() => visible.filter((record) => record.hasInsight && !record.classificationGeneratedAt).slice(0, 25), [visible]);
   const activeCount = records.filter((record) => record.collectionStatus === 'active').length;
@@ -76,6 +90,7 @@ export function WordCollectionScreen({ records, reviewWords, loading, playingWor
     setSearch('');
     setPeriod('30d');
     setState('all');
+    setContent('all');
     setSyllables('all');
     setSort('recent');
     setDirection('desc');
@@ -177,21 +192,25 @@ export function WordCollectionScreen({ records, reviewWords, loading, playingWor
       <header className="word-collection-header">
         <button className="icon-button" type="button" onClick={onBack} aria-label="Volver al lector">‹</button>
         <div><p className="eyebrow">COLECCIÓN</p><h1 id="word-collection-title">Mis palabras</h1></div>
-        <span className="word-result-count" title={`${activeCount} activas`}>{visible.length}</span>
+        <div className="word-collection-header-actions">
+          <button className="icon-button icon-with-svg" type="button" disabled={activeCount === 0} onClick={onCreateMission} aria-label="Crear misión libre con Mis palabras" title="Crear misión libre"><UiIcon name="mission"/></button>
+          <button className="icon-button icon-with-svg" type="button" onClick={resetFilters} aria-label="Restablecer todos los filtros" title="Restablecer filtros"><UiIcon name="replay"/></button>
+          <span className="word-result-count" title={`${activeCount} activas`}>{visible.length}</span>
+        </div>
       </header>
 
       <div className="word-collection-tools">
-        <button className="word-mission-button" type="button" disabled={activeCount === 0} onClick={onCreateMission}>Crear misión libre con Mis palabras <span>{activeCount} activas</span></button>
         <input type="search" value={search} onChange={(event) => setSearch(event.currentTarget.value)} placeholder="Buscar hanzi, pinyin sin tonos o significado" aria-label="Buscar palabras" />
+        {canConsultWord && <button className="free-lookup" type="button" onClick={() => onConsultWord(normalizedSearch)} aria-label={`Consultar ${normalizedSearch} como palabra nueva`}><span lang="zh-CN">{normalizedSearch}</span> · Consultar como palabra nueva</button>}
         <div className="period-chips" aria-label="Período">
           {PERIODS.map(([value, label]) => <button className={period === value ? 'active' : ''} type="button" key={value} onClick={() => setPeriod(value)}>{label}</button>)}
         </div>
         <div className="word-filter-row compact-filter-bar" aria-label="Filtros de colección">
           <label className="compact-select" title="Estado"><UiIcon name="visibility"/><select aria-label="Estado" value={state} onChange={(event) => { const next = event.currentTarget.value as WordStateFilter; setState(next); if (next === 'review') setPeriod('all'); }}><option value="all">Activas</option><option value="review">En repaso</option><option value="favorite">Favoritas</option><option value="archived">Archivadas</option><option value="ignored">Ignoradas</option></select></label>
+          <label className="compact-select" title="Contenido"><UiIcon name="layers"/><select aria-label="Contenido" value={content} onChange={(event) => setContent(event.currentTarget.value as WordContentFilter)}><option value="all">Todo el contenido</option><option value="audio">Con audio</option><option value="collocations">Con combinaciones</option><option value="tutor">Con tutor</option></select></label>
           <label className="compact-select pos-filter" title="Tipo"><UiIcon name="type"/><select aria-label="Tipo" value={syllables} onChange={(event) => setSyllables(event.currentTarget.value as WordSyllableFilter)}><option value="all">Todas</option><option value="mono">Monosílabos</option><option value="bi">Bisílabos</option><option value="triPlus">Trisílabos o más</option></select></label>
           <label className="compact-select sort-filter" title="Orden"><UiIcon name="order"/><select aria-label="Orden" value={sort} onChange={(event) => setSort(event.currentTarget.value as WordSort)}><option value="recent">Recientes</option><option value="interest">Interés</option><option value="added">Agregadas</option></select></label>
           <button className="sort-direction" type="button" onClick={() => setDirection((current) => current === 'desc' ? 'asc' : 'desc')} aria-label={direction === 'desc' ? 'Cambiar a orden ascendente' : 'Cambiar a orden descendente'}>{direction === 'desc' ? '↓' : '↑'}</button>
-          <button className="sort-direction filter-reset" type="button" onClick={resetFilters} aria-label="Restablecer todos los filtros" title="Restablecer filtros"><UiIcon name="replay"/></button>
           <button className={`sort-direction${selectionMode ? ' active' : ''}`} type="button" onClick={() => { setSelectionMode((current) => !current); setSelectedWords(new Set()); setBulkActionsOpen(false); }} aria-label={selectionMode ? 'Cerrar selección múltiple' : 'Seleccionar varias palabras'}><UiIcon name="select"/></button>
           {selectionMode && selected.length > 0 && <button className="bulk-actions-inline" type="button" onClick={() => setBulkActionsOpen(true)}>Acciones ({selected.length})</button>}
         </div>
@@ -214,7 +233,7 @@ export function WordCollectionScreen({ records, reviewWords, loading, playingWor
             </button>
             <div className="word-list-actions">
               {record.hasInsight && <span className="word-state-dot" title="Con explicación">i</span>}
-              {record.hasAudio && <button type="button" onClick={() => onPlay(record)} aria-label={playingWord === record.word ? `Pausar audio de ${record.word}` : `Reproducir audio de ${record.word}`}>{playingWord === record.word ? 'Ⅱ' : '▶'}</button>}
+              {(record.hasAudio || collocationAudioWords.has(record.word) || tutorAudioWords.has(record.word)) && <button type="button" onClick={() => setAudioSheetRecord(record)} aria-label={playingWord === record.word ? `Pausar o elegir audio de ${record.word}` : `Escuchar audio de ${record.word}`}>{playingWord === record.word ? 'Ⅱ' : '▶'}</button>}
               <button className={record.favorite ? 'favorite active' : 'favorite'} type="button" onClick={() => onToggleFavorite(record)} aria-label={record.favorite ? `Quitar ${record.word} de favoritos` : `Marcar ${record.word} como favorita`}>{record.favorite ? '★' : '☆'}</button>
               <button className="word-more" type="button" onClick={() => openActions(record)} aria-label={`Más acciones para ${record.word}`}>⋮</button>
             </div>
@@ -222,6 +241,7 @@ export function WordCollectionScreen({ records, reviewWords, loading, playingWor
         ))}
       </div>
 
+      {audioSheetRecord && <WordAudioSheet record={audioSheetRecord} activeAudio={collectionAudio} onPlayInsight={onPlayInsightAudio} onPlayCollocation={onPlayCollocationAudio} onPlayTutor={onPlayTutorAudio} onClose={() => setAudioSheetRecord(null)} />}
       {actionRecord && <div className="word-action-backdrop" role="presentation" onPointerDown={(event) => { if (event.target === event.currentTarget) closeActions(); }}>
         <section className="word-action-sheet" role="dialog" aria-modal="true" aria-labelledby="word-action-title">
           <header><div><strong id="word-action-title" lang="zh-CN">{actionRecord.word}</strong><span>{actionRecord.pinyin}</span></div><button type="button" onClick={closeActions} aria-label="Cerrar acciones">×</button></header>

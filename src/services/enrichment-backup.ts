@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, unzip, zip } from 'fflate';
+import { strFromU8, strToU8 } from 'fflate';
 import type { AiSettings, WordInsight, WordInteractionEvent, WordRecord } from '../domain/enrichment';
 import { isRecord, nonEmptyString } from '../domain/guards';
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
@@ -16,8 +16,11 @@ import { exportListeningData, normalizeListeningData, restoreListeningData } fro
 import type { ContextualExplanation } from '../domain/contextual-explanation';
 import type { ContextualAudioRecord } from '../domain/contextual-audio';
 import { normalizeContextualActivity, type ContextualExplanationActivity } from '../domain/contextual-library';
+import { COLLOCATION_CATEGORIES, normalizeCollocationActivity, type CollocationActivity, type CollocationAudioRecord, type CollocationSet } from '../domain/collocation';
+import { validateTutorExplanation, type TutorAudioRecord, type TutorExplanationRecord } from '../domain/tutor';
+import { blobChunks, buildZipArchive, byteChunks, createPersistentSink, importZipAudio, readZipEntry, type ArchiveSource } from './backup-archive';
 
-const BACKUP_VERSION = 12;
+const BACKUP_VERSION = 14;
 const MANIFEST_NAME = 'mo-reader-backup.json';
 const EVENT_TYPES = new Set(['word_tapped', 'word_card_opened', 'lexical_generated', 'insight_requested', 'insight_generated', 'insight_failed', 'audio_requested', 'audio_generated', 'audio_played', 'favorite_changed', 'organization_changed', 'classification_updated']);
 
@@ -32,9 +35,25 @@ interface ContextualAudioBackupEntry extends Omit<ContextualAudioRecord, 'audio'
   mimeType: string;
 }
 
+interface CollocationAudioBackupEntry extends Omit<CollocationAudioRecord, 'audio'> {
+  file: string;
+}
+
+export interface TutorAudioBackupEntry {
+  version: 1;
+  key: string;
+  file: string;
+  mimeType: string;
+  durationSeconds: number;
+  source: 'elevenlabs' | 'azure-speech' | 'external';
+  voice?: string;
+  signature?: string;
+  generatedAt: string;
+}
+
 interface EnrichmentBackupManifest {
   app: 'mo-reader-pwa';
-  version: 12;
+  version: 14;
   exportedAt: string;
   insights: WordInsight[];
   events: WordInteractionEvent[];
@@ -48,6 +67,11 @@ interface EnrichmentBackupManifest {
   contextualExplanations: ContextualExplanation[];
   contextualAudio: ContextualAudioBackupEntry[];
   contextualActivity: ContextualExplanationActivity[];
+  collocations: CollocationSet[];
+  collocationAudio: CollocationAudioBackupEntry[];
+  collocationActivity: CollocationActivity[];
+  tutorExplanations: TutorExplanationRecord[];
+  tutorAudio: TutorAudioBackupEntry[];
 }
 
 export interface EnrichmentBackupSummary {
@@ -56,6 +80,17 @@ export interface EnrichmentBackupSummary {
   audio: number;
   events: number;
   reviews: number;
+  collocations: number;
+  collocationAudio: number;
+  tutorExplanations: number;
+  tutorAudio: number;
+}
+
+export interface EnrichmentBackupResult {
+  blob: Blob;
+  summary: EnrichmentBackupSummary;
+  /** Libera el archivo temporal (OPFS) después de iniciar la descarga. */
+  cleanup(): Promise<void>;
 }
 
 function validContextualExplanation(input: unknown): input is ContextualExplanation {
@@ -91,6 +126,38 @@ function validContextualActivity(input: unknown): input is ContextualExplanation
     && (input.lastPlayedAt === null || Boolean(nonEmptyString(input.lastPlayedAt)));
 }
 
+function validCollocationSet(input: unknown): input is CollocationSet {
+  if (!isRecord(input) || input.version !== 1 || !nonEmptyString(input.word) || !Array.isArray(input.items)) return false;
+  return input.items.every((item) => isRecord(item)
+    && Boolean(nonEmptyString(item.id))
+    && Boolean(nonEmptyString(item.text))
+    && typeof item.pinyin === 'string'
+    && typeof item.translation === 'string'
+    && (COLLOCATION_CATEGORIES as readonly string[]).includes(String(item.category)));
+}
+
+function validCollocationAudio(input: unknown): input is CollocationAudioBackupEntry {
+  if (!isRecord(input) || input.version !== 1 || !nonEmptyString(input.key) || !nonEmptyString(input.word) || !nonEmptyString(input.text) || !nonEmptyString(input.signature) || !nonEmptyString(input.file) || !isRecord(input.generation)) return false;
+  const generation = input.generation;
+  return generation.provider === 'azure-speech'
+    && generation.model === 'azure-neural'
+    && Boolean(nonEmptyString(generation.voice))
+    && typeof generation.characterCount === 'number'
+    && Boolean(nonEmptyString(generation.generatedAt));
+}
+
+function validCollocationActivity(input: unknown): input is CollocationActivity {
+  if (!isRecord(input) || input.version !== 1 || !nonEmptyString(input.key)) return false;
+  return Number.isInteger(input.playCount) && Number(input.playCount) >= 0 && (input.lastPlayedAt === null || Boolean(nonEmptyString(input.lastPlayedAt)));
+}
+
+function validTutorAudio(input: unknown): input is TutorAudioBackupEntry {
+  if (!isRecord(input) || input.version !== 1) return false;
+  if (!nonEmptyString(input.key) || !nonEmptyString(input.file) || !nonEmptyString(input.mimeType)) return false;
+  if (typeof input.durationSeconds !== 'number' || input.durationSeconds <= 0) return false;
+  return ['elevenlabs', 'azure-speech', 'external'].includes(String(input.source));
+}
+
 function requestResult<T>(request: IDBRequest<T>, message: string): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -114,6 +181,14 @@ async function readAudioEntries(database: IDBDatabase): Promise<Array<{ word: st
 
 function audioFileName(word: string): string {
   return `audio/${encodeURIComponent(word)}.mp3`;
+}
+
+function collocationAudioFileName(key: string): string {
+  return `collocation-audio/${encodeURIComponent(key)}.mp3`;
+}
+
+function tutorAudioFileName(key: string): string {
+  return `tutor-audio/${encodeURIComponent(key)}.mp3`;
 }
 
 function legacyRecords(manifest: Pick<EnrichmentBackupManifest, 'insights' | 'events' | 'audio'>): WordRecord[] {
@@ -194,18 +269,6 @@ function mergeRecord(current: WordRecord | undefined, incoming: WordRecord): Wor
   };
 }
 
-function createZip(files: Record<string, Uint8Array>): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    zip(files, { level: 1 }, (error, archive) => error ? reject(error) : resolve(archive));
-  });
-}
-
-function openZip(bytes: Uint8Array): Promise<Record<string, Uint8Array>> {
-  return new Promise((resolve, reject) => {
-    unzip(bytes, (error, files) => error ? reject(error) : resolve(files));
-  });
-}
-
 function validListeningSession(input: unknown): boolean {
   if (!isRecord(input) || input.version !== 1 || !nonEmptyString(input.id) || !Array.isArray(input.words) || !Array.isArray(input.playedWords) || !isRecord(input.settings)) return false;
   if (!input.words.every((word) => Boolean(nonEmptyString(word))) || !input.playedWords.every((word) => Boolean(nonEmptyString(word)))) return false;
@@ -233,7 +296,7 @@ function validListeningExposureEvent(input: unknown): input is ListeningExposure
 }
 
 export function parseBackupManifest(input: unknown): EnrichmentBackupManifest {
-  if (!isRecord(input) || input.app !== 'mo-reader-pwa' || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, BACKUP_VERSION].includes(input.version as number)) throw new Error('El archivo no es un backup compatible de Mo Reader.');
+  if (!isRecord(input) || input.app !== 'mo-reader-pwa' || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, BACKUP_VERSION].includes(input.version as number)) throw new Error('El archivo no es un backup compatible de Mo Reader.');
   const version = Number(input.version);
   if (!Array.isArray(input.insights) || !Array.isArray(input.events) || !Array.isArray(input.audio)) throw new Error('El backup está incompleto.');
 
@@ -297,32 +360,79 @@ export function parseBackupManifest(input: unknown): EnrichmentBackupManifest {
     : [];
   if (version >= 12 && (!Array.isArray(input.contextualActivity) || contextualActivity.length !== input.contextualActivity.length)) throw new Error('El backup contiene actividad contextual dañada.');
 
-  return { app: 'mo-reader-pwa', version: BACKUP_VERSION, exportedAt: nonEmptyString(input.exportedAt) ?? new Date(0).toISOString(), insights, events, audio, records, readerState, aiSettings, srs, dictionary, listening, contextualExplanations, contextualAudio, contextualActivity };
+  const collocations = version >= 13 && Array.isArray(input.collocations)
+    ? input.collocations.filter(validCollocationSet)
+    : [];
+  if (version >= 13 && (!Array.isArray(input.collocations) || collocations.length !== input.collocations.length)) throw new Error('El backup contiene combinaciones dañadas.');
+
+  const collocationAudio = version >= 13 && Array.isArray(input.collocationAudio)
+    ? input.collocationAudio.filter(validCollocationAudio)
+    : [];
+  if (version >= 13 && (!Array.isArray(input.collocationAudio) || collocationAudio.length !== input.collocationAudio.length)) throw new Error('El backup contiene audios de combinaciones dañados.');
+
+  const collocationActivity = version >= 13 && Array.isArray(input.collocationActivity)
+    ? input.collocationActivity.filter(validCollocationActivity).map((activity) => normalizeCollocationActivity(activity, activity.key))
+    : [];
+  if (version >= 13 && (!Array.isArray(input.collocationActivity) || collocationActivity.length !== input.collocationActivity.length)) throw new Error('El backup contiene actividad de combinaciones dañada.');
+
+  const tutorExplanations = version >= 14 && Array.isArray(input.tutorExplanations)
+    ? input.tutorExplanations.filter(validateTutorExplanation)
+    : [];
+  if (version >= 14 && Array.isArray(input.tutorExplanations) && tutorExplanations.length !== input.tutorExplanations.length) {
+    throw new Error('El backup contiene explicaciones del tutor dañadas.');
+  }
+
+  const tutorAudio = version >= 14 && Array.isArray(input.tutorAudio)
+    ? input.tutorAudio.filter(validTutorAudio)
+    : [];
+  if (version >= 14 && Array.isArray(input.tutorAudio) && tutorAudio.length !== input.tutorAudio.length) {
+    throw new Error('El backup contiene audios del tutor dañados.');
+  }
+
+  return { app: 'mo-reader-pwa', version: BACKUP_VERSION, exportedAt: nonEmptyString(input.exportedAt) ?? new Date(0).toISOString(), insights, events, audio, records, readerState, aiSettings, srs, dictionary, listening, contextualExplanations, contextualAudio, contextualActivity, collocations, collocationAudio, collocationActivity, tutorExplanations, tutorAudio };
 }
 
 export async function getEnrichmentBackupSummary(dictionaryWords = 0): Promise<EnrichmentBackupSummary> {
   const database = await openMoReaderDatabase();
   try {
-    const transaction = database.transaction([DATABASE_STORES.wordRecords, DATABASE_STORES.wordInsights, DATABASE_STORES.insightAudio, DATABASE_STORES.contextualAudio, DATABASE_STORES.wordEvents, DATABASE_STORES.srsReviewLogs], 'readonly');
-    const [records, insights, wordAudio, contextualAudio, events, reviews] = await Promise.all([
+    const transaction = database.transaction([DATABASE_STORES.wordRecords, DATABASE_STORES.wordInsights, DATABASE_STORES.insightAudio, DATABASE_STORES.contextualAudio, DATABASE_STORES.wordEvents, DATABASE_STORES.srsReviewLogs, DATABASE_STORES.collocations, DATABASE_STORES.collocationAudio, DATABASE_STORES.tutorExplanations, DATABASE_STORES.tutorAudio], 'readonly');
+    const [records, insights, wordAudio, contextualAudio, events, reviews, collocations, collocationAudio, tutorExplanations, tutorAudio] = await Promise.all([
       requestResult(transaction.objectStore(DATABASE_STORES.wordRecords).count(), 'No se pudieron contar las palabras.'),
       requestResult(transaction.objectStore(DATABASE_STORES.wordInsights).count(), 'No se pudieron contar las explicaciones.'),
       requestResult(transaction.objectStore(DATABASE_STORES.insightAudio).count(), 'No se pudieron contar los audios.'),
       requestResult(transaction.objectStore(DATABASE_STORES.contextualAudio).count(), 'No se pudieron contar los audios contextuales.'),
       requestResult(transaction.objectStore(DATABASE_STORES.wordEvents).count(), 'No se pudieron contar los eventos.'),
       requestResult(transaction.objectStore(DATABASE_STORES.srsReviewLogs).count(), 'No se pudieron contar los repasos.'),
+      requestResult(transaction.objectStore(DATABASE_STORES.collocations).count(), 'No se pudieron contar las combinaciones.'),
+      requestResult(transaction.objectStore(DATABASE_STORES.collocationAudio).count(), 'No se pudieron contar los audios de combinaciones.'),
+      requestResult(transaction.objectStore(DATABASE_STORES.tutorExplanations).count(), 'No se pudieron contar las explicaciones del tutor.'),
+      requestResult(transaction.objectStore(DATABASE_STORES.tutorAudio).count(), 'No se pudieron contar los audios del tutor.'),
     ]);
-    return { words: Math.max(records, insights), dictionaryWords, audio: wordAudio + contextualAudio, events, reviews };
+    return { words: Math.max(records, insights), dictionaryWords, audio: wordAudio + contextualAudio + collocationAudio + tutorAudio, events, reviews, collocations, collocationAudio, tutorExplanations, tutorAudio };
   } finally {
     database.close();
   }
 }
 
-export async function createEnrichmentBackup(dictionary: DictionaryIndex): Promise<{ blob: Blob; summary: EnrichmentBackupSummary }> {
+export async function createEnrichmentBackup(dictionary: DictionaryIndex, onProgress?: (done: number, total: number) => void): Promise<EnrichmentBackupResult> {
   const database = await openMoReaderDatabase();
   try {
-    const readTransaction = database.transaction([DATABASE_STORES.wordInsights, DATABASE_STORES.wordEvents, DATABASE_STORES.wordRecords, DATABASE_STORES.srsCards, DATABASE_STORES.srsReviewLogs, DATABASE_STORES.contextualExplanations, DATABASE_STORES.contextualAudio, DATABASE_STORES.contextualActivity], 'readonly');
-    const [insights, events, records, srsCards, srsLogs, audioEntries, contextualExplanations, contextualAudioRecords, contextualActivity] = await Promise.all([
+    const readTransaction = database.transaction([
+      DATABASE_STORES.wordInsights,
+      DATABASE_STORES.wordEvents,
+      DATABASE_STORES.wordRecords,
+      DATABASE_STORES.srsCards,
+      DATABASE_STORES.srsReviewLogs,
+      DATABASE_STORES.contextualExplanations,
+      DATABASE_STORES.contextualAudio,
+      DATABASE_STORES.contextualActivity,
+      DATABASE_STORES.collocations,
+      DATABASE_STORES.collocationAudio,
+      DATABASE_STORES.collocationActivity,
+      DATABASE_STORES.tutorExplanations,
+      DATABASE_STORES.tutorAudio,
+    ], 'readonly');
+    const [insights, events, records, srsCards, srsLogs, audioEntries, contextualExplanations, contextualAudioRecords, contextualActivity, collocationSets, collocationAudioRecords, collocationActivity, tutorExplanations, tutorAudioRecords] = await Promise.all([
       requestResult(readTransaction.objectStore(DATABASE_STORES.wordInsights).getAll(), 'No se pudieron leer las palabras guardadas.') as Promise<WordInsight[]>,
       requestResult(readTransaction.objectStore(DATABASE_STORES.wordEvents).getAll(), 'No se pudieron leer las estadísticas.') as Promise<WordInteractionEvent[]>,
       requestResult(readTransaction.objectStore(DATABASE_STORES.wordRecords).getAll(), 'No se pudo leer la colección de palabras.') as Promise<WordRecord[]>,
@@ -332,39 +442,70 @@ export async function createEnrichmentBackup(dictionary: DictionaryIndex): Promi
       requestResult(readTransaction.objectStore(DATABASE_STORES.contextualExplanations).getAll(), 'No se pudieron leer las explicaciones contextuales.') as Promise<ContextualExplanation[]>,
       requestResult(readTransaction.objectStore(DATABASE_STORES.contextualAudio).getAll(), 'No se pudieron leer los audios contextuales.') as Promise<ContextualAudioRecord[]>,
       requestResult(readTransaction.objectStore(DATABASE_STORES.contextualActivity).getAll(), 'No se pudo leer la actividad contextual.') as Promise<ContextualExplanationActivity[]>,
+      requestResult(readTransaction.objectStore(DATABASE_STORES.collocations).getAll(), 'No se pudieron leer las combinaciones.') as Promise<CollocationSet[]>,
+      requestResult(readTransaction.objectStore(DATABASE_STORES.collocationAudio).getAll(), 'No se pudieron leer los audios de combinaciones.') as Promise<CollocationAudioRecord[]>,
+      requestResult(readTransaction.objectStore(DATABASE_STORES.collocationActivity).getAll(), 'No se pudo leer la actividad de combinaciones.') as Promise<CollocationActivity[]>,
+      requestResult(readTransaction.objectStore(DATABASE_STORES.tutorExplanations).getAll(), 'No se pudieron leer las explicaciones del tutor.') as Promise<TutorExplanationRecord[]>,
+      requestResult(readTransaction.objectStore(DATABASE_STORES.tutorAudio).getAll(), 'No se pudieron leer los audios del tutor.') as Promise<TutorAudioRecord[]>,
     ]);
     const audio: AudioBackupEntry[] = audioEntries.map((entry) => ({ word: entry.word, file: audioFileName(entry.word), mimeType: entry.audio.type || 'audio/mpeg' }));
     const contextualAudio: ContextualAudioBackupEntry[] = contextualAudioRecords.map((record, index) => {
       const { audio: _audio, ...metadata } = record;
       return { ...metadata, file: `contextual-audio/${index}.mp3`, mimeType: record.audio.type || record.generation.mimeType || 'audio/mpeg' };
     });
+    const validCollocationSets = collocationSets.filter((set) => set?.version === 1 && Array.isArray(set.items));
+    const validCollocationAudio = collocationAudioRecords.filter((record) => record?.version === 1 && record.audio instanceof Blob && Boolean(record.key));
+    const collocationAudioBackup: CollocationAudioBackupEntry[] = validCollocationAudio.map((record) => {
+      const { audio: _audio, ...metadata } = record;
+      return { ...metadata, file: collocationAudioFileName(record.key) };
+    });
+    const validTutorExplanations = tutorExplanations.filter(validateTutorExplanation);
+    const validTutorAudio = tutorAudioRecords.filter((record) => record?.version === 1 && record.audio instanceof Blob && Boolean(record.key));
+    const tutorAudioBackup: TutorAudioBackupEntry[] = validTutorAudio.map((record) => {
+      const { audio: _audio, ...metadata } = record;
+      return { ...metadata, file: tutorAudioFileName(record.key) };
+    });
     const dictionaryEntries: LexicalEntryV1[] = dictionaryToLexicalEntries(dictionary);
     if (dictionaryEntries.length < 7_000) throw new Error('El diccionario principal todavía no está completo; el backup no fue creado.');
     const exportedAt = new Date().toISOString();
-    const manifest: EnrichmentBackupManifest = { app: 'mo-reader-pwa', version: BACKUP_VERSION, exportedAt, insights, events, audio, records: records.map(normalizeWordRecord), readerState: exportReaderState(), aiSettings: loadAiSettings(), srs: { cards: srsCards.map(normalizeSrsCard), logs: srsLogs, settings: loadSrsSettings() }, dictionary: { version: 1, entries: dictionaryEntries }, listening: exportListeningData(), contextualExplanations, contextualAudio, contextualActivity: contextualActivity.map((activity) => normalizeContextualActivity(activity, activity.explanationKey)) };
-    const files: Record<string, Uint8Array> = { [MANIFEST_NAME]: strToU8(JSON.stringify(manifest, null, 2)) };
-    for (const entry of audioEntries) files[audioFileName(entry.word)] = new Uint8Array(await entry.audio.arrayBuffer());
-    for (let index = 0; index < contextualAudioRecords.length; index += 1) files[contextualAudio[index].file] = new Uint8Array(await contextualAudioRecords[index].audio.arrayBuffer());
-    const archive = await createZip(files);
+    const manifest: EnrichmentBackupManifest = { app: 'mo-reader-pwa', version: BACKUP_VERSION, exportedAt, insights, events, audio, records: records.map(normalizeWordRecord), readerState: exportReaderState(), aiSettings: loadAiSettings(), srs: { cards: srsCards.map(normalizeSrsCard), logs: srsLogs, settings: loadSrsSettings() }, dictionary: { version: 1, entries: dictionaryEntries }, listening: exportListeningData(), contextualExplanations, contextualAudio, contextualActivity: contextualActivity.map((activity) => normalizeContextualActivity(activity, activity.explanationKey)), collocations: validCollocationSets, collocationAudio: collocationAudioBackup, collocationActivity: collocationActivity.flatMap((activity) => typeof activity?.key === 'string' ? [normalizeCollocationActivity(activity, activity.key)] : []), tutorExplanations: validTutorExplanations, tutorAudio: tutorAudioBackup };
+
+    // El manifiesto se serializa una sola vez (sin indentación para reducir
+    // pico de memoria y tamaño). Los audios se leen de IndexedDB y se vuelcan
+    // al ZIP de uno en uno, por lo que la RAM queda acotada al archivo mayor.
+    const manifestBytes = strToU8(JSON.stringify(manifest));
+    const sources: ArchiveSource[] = [
+      { name: MANIFEST_NAME, parts: () => byteChunks(manifestBytes) },
+      ...audioEntries.map((entry): ArchiveSource => ({ name: audioFileName(entry.word), stored: true, parts: () => blobChunks(entry.audio) })),
+      ...contextualAudioRecords.map((record, index): ArchiveSource => ({ name: contextualAudio[index].file, stored: true, parts: () => blobChunks(record.audio) })),
+      ...validCollocationAudio.map((record): ArchiveSource => ({ name: collocationAudioFileName(record.key), stored: true, parts: () => blobChunks(record.audio) })),
+      ...validTutorAudio.map((record): ArchiveSource => ({ name: tutorAudioFileName(record.key), stored: true, parts: () => blobChunks(record.audio) })),
+    ];
+    const sink = await createPersistentSink('application/zip');
+    const archive = await buildZipArchive(sources, sink, onProgress ? (progress) => onProgress(progress.done, progress.total) : undefined);
     markBackupComplete(exportedAt);
-    return { blob: new Blob([new Uint8Array(archive).buffer], { type: 'application/zip' }), summary: { words: Math.max(records.length, insights.length), dictionaryWords: dictionaryEntries.length, audio: audio.length + contextualAudio.length, events: events.length, reviews: srsLogs.length } };
+    return { blob: archive.blob, cleanup: archive.cleanup, summary: { words: Math.max(records.length, insights.length), dictionaryWords: dictionaryEntries.length, audio: audio.length + contextualAudio.length + collocationAudioBackup.length + tutorAudioBackup.length, events: events.length, reviews: srsLogs.length, collocations: validCollocationSets.length, collocationAudio: collocationAudioBackup.length, tutorExplanations: validTutorExplanations.length, tutorAudio: tutorAudioBackup.length } };
   } finally {
     database.close();
   }
 }
 
-export async function restoreEnrichmentBackup(file: File): Promise<EnrichmentBackupSummary> {
-  let archive: Record<string, Uint8Array>;
-  try { archive = await openZip(new Uint8Array(await file.arrayBuffer())); }
-  catch { throw new Error('No se pudo abrir el ZIP del backup.'); }
-  const manifestBytes = archive[MANIFEST_NAME];
-  if (!manifestBytes) throw new Error(`El backup no contiene ${MANIFEST_NAME}.`);
+export async function restoreEnrichmentBackup(file: File, onProgress?: (done: number, total: number) => void): Promise<EnrichmentBackupSummary> {
   let raw: unknown;
-  try { raw = JSON.parse(strFromU8(manifestBytes)) as unknown; }
-  catch { throw new Error('El JSON principal del backup no es válido.'); }
+  let names: Set<string>;
+  try {
+    const scanned = await readZipEntry(file, MANIFEST_NAME);
+    names = scanned.names;
+    raw = JSON.parse(strFromU8(scanned.data)) as unknown;
+  } catch (reason) {
+    if (reason instanceof SyntaxError) throw new Error('El JSON principal del backup no es válido.');
+    throw reason instanceof Error ? reason : new Error('No se pudo abrir el ZIP del backup.');
+  }
   const manifest = parseBackupManifest(raw);
-  for (const item of manifest.audio) if (!archive[item.file]) throw new Error(`Falta el audio de ${item.word} en el backup.`);
-  for (const item of manifest.contextualAudio) if (!archive[item.file]) throw new Error('Falta un audio contextual en el backup.');
+  for (const item of manifest.audio) if (!names.has(item.file)) throw new Error(`Falta el audio de ${item.word} en el backup.`);
+  for (const item of manifest.contextualAudio) if (!names.has(item.file)) throw new Error('Falta un audio contextual en el backup.');
+  for (const item of manifest.collocationAudio) if (!names.has(item.file)) throw new Error('Falta un audio de combinación en el backup.');
+  for (const item of manifest.tutorAudio) if (!names.has(item.file)) throw new Error('Falta un audio del tutor en el backup.');
   const importedRecords = manifest.records.length ? manifest.records : legacyRecords(manifest);
   const database = await openMoReaderDatabase();
   try {
@@ -374,23 +515,106 @@ export async function restoreEnrichmentBackup(file: File): Promise<EnrichmentBac
     const currentRecords = new Map(existingRecords.map(normalizeWordRecord).map((record) => [record.word, record]));
     const currentSrsCards = new Map(existingSrsCards.map(normalizeSrsCard).map((card) => [card.word, card]));
     const currentContextualActivity = new Map(existingContextualActivity.map((activity) => [activity.explanationKey, normalizeContextualActivity(activity, activity.explanationKey)]));
+    // Lecturas para la fusión "lo más reciente gana": restaurar un backup
+    // antiguo nunca debe pisar contenido más nuevo que ya está en el dispositivo.
+    const existingInsights = await requestResult(database.transaction(DATABASE_STORES.wordInsights, 'readonly').objectStore(DATABASE_STORES.wordInsights).getAll(), 'No se pudieron preparar las fichas.') as WordInsight[];
+    const existingExplanations = await requestResult(database.transaction(DATABASE_STORES.contextualExplanations, 'readonly').objectStore(DATABASE_STORES.contextualExplanations).getAll(), 'No se pudieron preparar las explicaciones.') as ContextualExplanation[];
+    const existingTutor = await requestResult(database.transaction(DATABASE_STORES.tutorExplanations, 'readonly').objectStore(DATABASE_STORES.tutorExplanations).getAll(), 'No se pudieron preparar las explicaciones del tutor.') as TutorExplanationRecord[];
+    const currentInsights = new Map(existingInsights.map((insight) => [insight.word.trim(), insight]));
+    const currentExplanations = new Map(existingExplanations.map((explanation) => [`${explanation.fragment.trim()}\u0000${explanation.targetWord?.trim() ?? ''}`, explanation]));
+    const currentTutor = new Map(existingTutor.map((record) => [record.id, record]));
+
+    // 1) Audios en streaming: se leen y escriben de uno en uno, sin mantener
+    //    todos los bytes en memoria.
+    const audioByFile = new Map<string, { word: string; mimeType: string }>();
+    for (const item of manifest.audio) audioByFile.set(item.file, { word: item.word.trim(), mimeType: item.mimeType });
+    const contextualByFile = new Map<string, { metadata: Omit<ContextualAudioBackupEntry, 'file' | 'mimeType'>; mimeType: string }>();
+    for (const item of manifest.contextualAudio) {
+      const { file: _file, mimeType, ...metadata } = item;
+      contextualByFile.set(item.file, { metadata, mimeType });
+    }
+    const collocationByFile = new Map<string, Omit<CollocationAudioBackupEntry, 'file'>>();
+    for (const item of manifest.collocationAudio) {
+      const { file: _file, ...metadata } = item;
+      collocationByFile.set(item.file, metadata);
+    }
+    const tutorByFile = new Map<string, Omit<TutorAudioBackupEntry, 'file'>>();
+    for (const item of manifest.tutorAudio) {
+      const { file: _file, ...metadata } = item;
+      tutorByFile.set(item.file, metadata);
+    }
+    const totalAudio = manifest.audio.length + manifest.contextualAudio.length + manifest.collocationAudio.length + manifest.tutorAudio.length;
+    onProgress?.(0, totalAudio);
+    await importZipAudio(
+      file,
+      (name) => {
+        const word = audioByFile.get(name);
+        if (word) return { mimeType: word.mimeType };
+        const contextual = contextualByFile.get(name);
+        if (contextual) return { mimeType: contextual.mimeType };
+        const collocation = collocationByFile.get(name);
+        if (collocation) return { mimeType: collocation.generation.mimeType || 'audio/mpeg' };
+        const tutor = tutorByFile.get(name);
+        if (tutor) return { mimeType: tutor.mimeType || 'audio/mpeg' };
+        return null;
+      },
+      async (name, audio) => {
+        const word = audioByFile.get(name);
+        if (word) {
+          await putValue(database, DATABASE_STORES.insightAudio, audio, word.word);
+          return;
+        }
+        const contextual = contextualByFile.get(name);
+        if (contextual) {
+          await putValue(database, DATABASE_STORES.contextualAudio, { ...contextual.metadata, audio } satisfies ContextualAudioRecord, contextual.metadata.explanationKey);
+          return;
+        }
+        const collocation = collocationByFile.get(name);
+        if (collocation) {
+          await putValue(database, DATABASE_STORES.collocationAudio, { ...collocation, audio } satisfies CollocationAudioRecord, collocation.key);
+          return;
+        }
+        const tutor = tutorByFile.get(name);
+        if (tutor) {
+          await putValue(database, DATABASE_STORES.tutorAudio, { ...tutor, audio } satisfies TutorAudioRecord, tutor.key);
+          return;
+        }
+      },
+      totalAudio,
+      onProgress ? (progress) => onProgress(progress.done, progress.total) : undefined,
+    );
+
+    // 2) Metadatos en una transacción (son pequeños comparados con el audio).
     await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction([DATABASE_STORES.wordInsights, DATABASE_STORES.wordEvents, DATABASE_STORES.insightAudio, DATABASE_STORES.wordRecords, DATABASE_STORES.srsCards, DATABASE_STORES.srsReviewLogs, DATABASE_STORES.appMeta, DATABASE_STORES.contextualExplanations, DATABASE_STORES.contextualAudio, DATABASE_STORES.contextualActivity], 'readwrite');
-      const insightStore = transaction.objectStore(DATABASE_STORES.wordInsights);
-      const eventStore = transaction.objectStore(DATABASE_STORES.wordEvents);
-      const audioStore = transaction.objectStore(DATABASE_STORES.insightAudio);
-      const recordStore = transaction.objectStore(DATABASE_STORES.wordRecords);
-      const srsCardStore = transaction.objectStore(DATABASE_STORES.srsCards);
-      const srsLogStore = transaction.objectStore(DATABASE_STORES.srsReviewLogs);
-      const contextualExplanationStore = transaction.objectStore(DATABASE_STORES.contextualExplanations);
-      const contextualAudioStore = transaction.objectStore(DATABASE_STORES.contextualAudio);
-      const contextualActivityStore = transaction.objectStore(DATABASE_STORES.contextualActivity);
+      const transaction = database.transaction([
+        DATABASE_STORES.wordInsights,
+        DATABASE_STORES.wordEvents,
+        DATABASE_STORES.wordRecords,
+        DATABASE_STORES.srsCards,
+        DATABASE_STORES.srsReviewLogs,
+        DATABASE_STORES.appMeta,
+        DATABASE_STORES.contextualExplanations,
+        DATABASE_STORES.contextualActivity,
+        DATABASE_STORES.collocations,
+        DATABASE_STORES.collocationActivity,
+        DATABASE_STORES.tutorExplanations,
+      ], 'readwrite');
       if (manifest.dictionary) transaction.objectStore(DATABASE_STORES.appMeta).put(manifest.dictionary, BACKUP_DICTIONARY_KEY);
-      for (const insight of manifest.insights) insightStore.put(insight, insight.word.trim());
-      for (const explanation of manifest.contextualExplanations) contextualExplanationStore.put(explanation, `${explanation.fragment.trim()}\u0000${explanation.targetWord?.trim() ?? ''}`);
-      for (const item of manifest.contextualAudio) {
-        const { file: _file, mimeType, ...metadata } = item;
-        contextualAudioStore.put({ ...metadata, audio: new Blob([new Uint8Array(archive[item.file]).buffer], { type: mimeType }) } satisfies ContextualAudioRecord, item.explanationKey);
+      for (const insight of manifest.insights) {
+        const key = insight.word.trim();
+        const currentAt = currentInsights.get(key)?.generation?.generatedAt ?? '';
+        if (!currentAt || (insight.generation?.generatedAt ?? '') >= currentAt) transaction.objectStore(DATABASE_STORES.wordInsights).put(insight, key);
+      }
+      for (const explanation of manifest.contextualExplanations) {
+        const key = `${explanation.fragment.trim()}\u0000${explanation.targetWord?.trim() ?? ''}`;
+        const currentAt = currentExplanations.get(key)?.generation?.generatedAt ?? '';
+        if (!currentAt || explanation.generation.generatedAt >= currentAt) transaction.objectStore(DATABASE_STORES.contextualExplanations).put(explanation, key);
+      }
+      for (const set of manifest.collocations) transaction.objectStore(DATABASE_STORES.collocations).put(set, set.word.trim());
+      for (const activity of manifest.collocationActivity) transaction.objectStore(DATABASE_STORES.collocationActivity).put(activity, activity.key);
+      for (const explanation of manifest.tutorExplanations) {
+        const currentAt = currentTutor.get(explanation.id)?.generatedAt ?? '';
+        if (!currentAt || explanation.generatedAt >= currentAt) transaction.objectStore(DATABASE_STORES.tutorExplanations).put(explanation, explanation.id);
       }
       for (const incoming of manifest.contextualActivity) {
         const current = currentContextualActivity.get(incoming.explanationKey);
@@ -401,24 +625,20 @@ export async function restoreEnrichmentBackup(file: File): Promise<EnrichmentBac
           lastViewedAt: [current?.lastViewedAt, incoming.lastViewedAt].filter((value): value is string => Boolean(value)).sort().at(-1) ?? null,
           lastPlayedAt: [current?.lastPlayedAt, incoming.lastPlayedAt].filter((value): value is string => Boolean(value)).sort().at(-1) ?? null,
         }, incoming.explanationKey);
-        contextualActivityStore.put(merged, incoming.explanationKey);
+        transaction.objectStore(DATABASE_STORES.contextualActivity).put(merged, incoming.explanationKey);
       }
-      for (const event of manifest.events) eventStore.put(event, event.id);
+      for (const event of manifest.events) transaction.objectStore(DATABASE_STORES.wordEvents).put(event, event.id);
       for (const record of importedRecords) {
         const merged = mergeRecord(currentRecords.get(record.word), record);
-        recordStore.put(merged, merged.word.trim());
-      }
-      for (const item of manifest.audio) {
-        const bytes = archive[item.file];
-        audioStore.put(new Blob([new Uint8Array(bytes).buffer], { type: item.mimeType }), item.word.trim());
+        transaction.objectStore(DATABASE_STORES.wordRecords).put(merged, merged.word.trim());
       }
       for (const card of manifest.srs?.cards ?? []) {
         const current = currentSrsCards.get(card.word);
         const currentDate = current?.card.lastReview ?? current?.suspendedAt ?? current?.enrolledAt ?? '';
         const incomingDate = card.card.lastReview ?? card.suspendedAt ?? card.enrolledAt;
-        srsCardStore.put(!current || incomingDate >= currentDate ? card : current, card.word);
+        transaction.objectStore(DATABASE_STORES.srsCards).put(!current || incomingDate >= currentDate ? card : current, card.word);
       }
-      for (const log of manifest.srs?.logs ?? []) srsLogStore.put(log, log.id);
+      for (const log of manifest.srs?.logs ?? []) transaction.objectStore(DATABASE_STORES.srsReviewLogs).put(log, log.id);
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error ?? new Error('No se pudo restaurar el backup.'));
       transaction.onabort = () => reject(transaction.error ?? new Error('La restauración fue cancelada.'));
@@ -428,8 +648,32 @@ export async function restoreEnrichmentBackup(file: File): Promise<EnrichmentBac
     if (manifest.srs) saveSrsSettings(manifest.srs.settings);
     if (manifest.listening) restoreListeningData(manifest.listening);
     markBackupComplete();
-    return { words: importedRecords.length, dictionaryWords: manifest.dictionary?.entries.length ?? 0, audio: manifest.audio.length + manifest.contextualAudio.length, events: manifest.events.length, reviews: manifest.srs?.logs.length ?? 0 };
+    onProgress?.(totalAudio, totalAudio);
+    return { words: importedRecords.length, dictionaryWords: manifest.dictionary?.entries.length ?? 0, audio: manifest.audio.length + manifest.contextualAudio.length + manifest.collocationAudio.length + manifest.tutorAudio.length, events: manifest.events.length, reviews: manifest.srs?.logs.length ?? 0, collocations: manifest.collocations.length, collocationAudio: manifest.collocationAudio.length, tutorExplanations: manifest.tutorExplanations.length, tutorAudio: manifest.tutorAudio.length };
   } finally {
     database.close();
   }
+}
+
+// Comprueba un ZIP sin escribir nada: valida el manifiesto, el diccionario y que
+// todos los audios referenciados existen. Sirve para confirmar que un backup
+// restaurará correctamente antes de tocar los datos.
+export async function verifyEnrichmentBackup(file: File): Promise<EnrichmentBackupSummary> {
+  const scanned = await readZipEntry(file, MANIFEST_NAME);
+  const manifest = parseBackupManifest(JSON.parse(strFromU8(scanned.data)) as unknown);
+  const missing: string[] = [];
+  for (const item of manifest.audio) if (!scanned.names.has(item.file)) missing.push(item.word);
+  for (const item of manifest.contextualAudio) if (!scanned.names.has(item.file)) missing.push(item.explanationKey);
+  for (const item of manifest.collocationAudio) if (!scanned.names.has(item.file)) missing.push(item.key);
+  for (const item of manifest.tutorAudio) if (!scanned.names.has(item.file)) missing.push(item.key);
+  if (missing.length) throw new Error(`El backup está incompleto: faltan ${missing.length} audios.`);
+  return { words: Math.max(manifest.records.length, manifest.insights.length), dictionaryWords: manifest.dictionary?.entries.length ?? 0, audio: manifest.audio.length + manifest.contextualAudio.length + manifest.collocationAudio.length + manifest.tutorAudio.length, events: manifest.events.length, reviews: manifest.srs?.logs.length ?? 0, collocations: manifest.collocations.length, collocationAudio: manifest.collocationAudio.length, tutorExplanations: manifest.tutorExplanations.length, tutorAudio: manifest.tutorAudio.length };
+}
+
+function putValue(database: IDBDatabase, store: string, value: unknown, key: IDBValidKey): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = database.transaction(store, 'readwrite').objectStore(store).put(value, key);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error ?? new Error('No se pudo guardar en la base local.'));
+  });
 }

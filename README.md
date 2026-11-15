@@ -43,6 +43,32 @@ npm run start
 Abre la URL que indique Vite. Conserva el mismo origen y puerto para que Chrome
 pueda restaurar permisos de biblioteca y datos locales.
 
+## Restaurar en otro ordenador
+
+Requiere Node 22.12 o superior.
+
+```bash
+git clone https://github.com/CGAlei/mo-reader-pwa.git
+cd mo-reader-pwa
+npm ci
+npm run build
+```
+
+La app compilada queda en `dist/`. `npm run build` también genera el service
+worker con la lista completa de recursos offline (interfaz, modales, fuentes y
+segmentador).
+
+## Uso offline en Android con SimpleHTTP
+
+1. Copia la carpeta `dist/` al teléfono.
+2. Sírvela con SimpleHTTP en `http://localhost:PUERTO`. Mantén siempre el mismo
+   puerto: los datos, permisos y el service worker se guardan por origen.
+3. Abre la URL una vez en Chrome Android para que el service worker precargue
+   la app.
+4. Usa "Instalar app" para añadirla a la pantalla de inicio. A partir de ahí
+   funciona sin internet.
+5. No borres los datos del sitio y haz backups ZIP periódicos.
+
 ## Biblioteca recomendada
 
 ```text

@@ -5,6 +5,8 @@ import { buildReviewQueue, reviewReason, srsCardIsDue, srsCardIsNew, type SrsCar
 import { previewReviewIntervals } from '../services/srs';
 import { UiIcon } from './UiIcon';
 import { ListeningScreen } from './ListeningScreen';
+import { CollocationListeningScreen } from './CollocationListeningScreen';
+import { TutorListeningScreen } from './TutorListeningScreen';
 
 interface SrsReviewScreenProps {
   cards: SrsCardRecord[];
@@ -12,12 +14,16 @@ interface SrsReviewScreenProps {
   settings: SrsSettings;
   loading: boolean;
   playingWord: string | null;
+  collocationFavoriteWords: ReadonlySet<string>;
   onBack(): void;
   onSettingsChange(settings: SrsSettings): void;
   onLoadInsight(word: string): Promise<WordInsight | null>;
   onRate(card: SrsCardRecord, rating: SrsRating): Promise<void>;
   onPlay(record: WordRecord): void;
   onLoadAudio(word: string): Promise<Blob | null>;
+  onLoadCollocationAudio(key: string): Promise<Blob | null>;
+  onCollocationPlayed(key: string): void;
+  onLoadTutorAudio(key: string): Promise<Blob | null>;
 }
 
 const RATINGS: Array<[SrsRating, string]> = [
@@ -35,8 +41,8 @@ export function formatReviewInterval(milliseconds: number): string {
   return months === 1 ? '1 mes' : `${months} meses`;
 }
 
-export function SrsReviewScreen({ cards, records, settings, loading, playingWord, onBack, onSettingsChange, onLoadInsight, onRate, onPlay, onLoadAudio }: SrsReviewScreenProps) {
-  const [mode, setMode] = useState<'cards' | 'listening'>('cards');
+export function SrsReviewScreen({ cards, records, settings, loading, playingWord, collocationFavoriteWords, onBack, onSettingsChange, onLoadInsight, onRate, onPlay, onLoadAudio, onLoadCollocationAudio, onCollocationPlayed, onLoadTutorAudio }: SrsReviewScreenProps) {
+  const [mode, setMode] = useState<'cards' | 'listening' | 'collocations' | 'tutor'>('cards');
   const [started, setStarted] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [insight, setInsight] = useState<WordInsight | null>(null);
@@ -85,7 +91,11 @@ export function SrsReviewScreen({ cards, records, settings, loading, playingWord
 
   const intervals = useMemo(() => current ? previewReviewIntervals(current, settings, now) : null, [current, now, settings]);
 
-  if (mode === 'listening') return <ListeningScreen records={records} loading={loading} onBack={onBack} onSwitchCards={() => setMode('cards')} onLoadAudio={onLoadAudio} />;
+  if (mode === 'listening') return <ListeningScreen records={records} loading={loading} onBack={onBack} onSwitchCards={() => setMode('cards')} onSwitchCollocations={() => setMode('collocations')} onSwitchTutor={() => setMode('tutor')} onLoadAudio={onLoadAudio} />;
+
+  if (mode === 'collocations') return <CollocationListeningScreen favoriteWords={collocationFavoriteWords} onLoadAudio={onLoadCollocationAudio} onPlayed={onCollocationPlayed} onBack={onBack} onSwitchCards={() => setMode('cards')} onSwitchListening={() => setMode('listening')} onSwitchTutor={() => setMode('tutor')} />;
+
+  if (mode === 'tutor') return <TutorListeningScreen onLoadAudio={onLoadTutorAudio} onBack={onBack} onSwitchCards={() => setMode('cards')} onSwitchListening={() => setMode('listening')} onSwitchCollocations={() => setMode('collocations')} />;
 
   const rate = async (rating: SrsRating) => {
     if (!current || busy) return;
@@ -99,7 +109,7 @@ export function SrsReviewScreen({ cards, records, settings, loading, playingWord
   if (!started) return (
     <section className="srs-screen" aria-labelledby="srs-title">
       <header className="srs-header"><button className="icon-button" type="button" onClick={onBack} aria-label="Volver al lector">‹</button><div><p className="eyebrow">MEMORIA</p><h1 id="srs-title">Repaso</h1></div><span className="word-result-count">{queue.length}</span></header>
-      <div className="review-mode-switch" role="tablist" aria-label="Modo de repaso"><button className="active" type="button" role="tab" aria-selected="true">Tarjetas</button><button type="button" role="tab" aria-selected="false" onClick={() => setMode('listening')}>Escucha</button></div>
+      <div className="review-mode-switch" role="tablist" aria-label="Modo de repaso"><button className="active" type="button" role="tab" aria-selected="true">Tarjetas</button><button type="button" role="tab" aria-selected="false" onClick={() => setMode('listening')}>Escucha</button><button type="button" role="tab" aria-selected="false" onClick={() => setMode('collocations')}>Compuestos</button><button type="button" role="tab" aria-selected="false" onClick={() => setMode('tutor')}>Tutor</button></div>
       <div className="srs-overview"><div><strong>{dueCount}</strong><span>vencidas</span></div><div><strong>{newCount}</strong><span>nuevas</span></div><div><strong>{activeCards.length}</strong><span>activas</span></div></div>
       <div className="srs-setup compact-filter-bar" aria-label="Opciones de repaso">
         <label className="compact-select" title="Grupo"><UiIcon name="collection"/><select aria-label="Grupo" value={settings.group} onChange={(event) => onSettingsChange({ ...settings, group: event.currentTarget.value as SrsSettings['group'] })}><option value="all">Todas las activas</option><option value="recent:7d">Agregadas · últimos 7 días</option><option value="recent:30d">Agregadas · últimos 30 días</option><option value="favorites">Favoritas</option>{tags.map((tag) => <option value={`tag:${tag}`} key={tag}>Etiqueta · {tag}</option>)}</select></label>

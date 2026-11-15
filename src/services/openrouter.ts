@@ -1,4 +1,5 @@
 import { isCompactChineseParagraph, WORD_INSIGHT_VERSION, type AiSettings, type WordInsight, type WordLinguistics, type WordPartOfSpeech, type WordRelationType } from '../domain/enrichment';
+import { COLLOCATION_CATEGORIES, COLLOCATION_MAX_COUNT, COLLOCATION_MIN_COUNT, COLLOCATION_TARGET_COUNT, MAX_COLLOCATION_CHARACTERS, parseCollocationSet, type CollocationSet } from '../domain/collocation';
 import type { DictionaryEntry } from '../domain/models';
 import { isRecord, nonEmptyString } from '../domain/guards';
 import { LEXICON_SCHEMA_VERSION, normalizePinyinToneless, validateLexicalEntry, type LexicalEntryV1 } from '../domain/lexicon';
@@ -346,6 +347,88 @@ export async function classifyWordInsight(entry: DictionaryEntry, insight: WordI
   } catch (primaryReason) {
     if (!settings.openRouterWordFallbackModel || settings.openRouterWordFallbackModel === settings.openRouterWordModel) throw primaryReason;
     return { ...insight, linguistics: await requestClassification(entry, insight, settings.openRouterWordFallbackModel, apiKey) };
+  }
+}
+
+// Esquema de las combinaciones léxicas (搭配). La generación usa el modelo de
+// "Contenido" de OpenRouter, el mismo que las explicaciones contextuales.
+export const COLLOCATION_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    items: {
+      type: 'array', minItems: COLLOCATION_MIN_COUNT, maxItems: COLLOCATION_MAX_COUNT,
+      items: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          text: { type: 'string', description: `搭配 natural en chino simplificado, de 2 a ${MAX_COLLOCATION_CHARACTERS} caracteres, sin puntuación ni oración completa.` },
+          pinyin: { type: 'string', description: 'Pinyin con marcas de tono y espacios entre sílabas.' },
+          translation: { type: 'string', description: 'Traducción breve y natural en español neutro.' },
+          category: { type: 'string', enum: [...COLLOCATION_CATEGORIES] },
+        },
+        required: ['text', 'pinyin', 'translation', 'category'],
+      },
+    },
+  },
+  required: ['items'],
+} as const;
+
+// Ejemplos few-shot para orientar el estilo. Se pueden refinar sin cambiar el
+// resto del flujo.
+const COLLOCATION_EXAMPLES = [
+  '言辞犀利 → communication（言辞 incisivo）',
+  '目光犀利 → perception（mirada penetrante）',
+  '分析犀利 → work（análisis incisivo）',
+];
+
+function buildCollocationPrompt(entry: DictionaryEntry, context: string): string {
+  return `你是一位为成年学习者讲解现代汉语搭配的老师。请为“${entry.hanzi}”（拼音：${entry.pinyin}；词典义：${entry.meaning}）生成 ${COLLOCATION_TARGET_COUNT} 个自然、简短、可复用的搭配。语境：${context || '无额外语境'}。
+
+搭配不是完整的句子，而是 2 到 3 个词或短语单位的组合（可以包含必要的虚词或连接成分），必须自然、地道，并且包含目标词“${entry.hanzi}”。每个搭配最多 ${MAX_COLLOCATION_CHARACTERS} 个汉字，不加标点。
+
+请尽量覆盖不同的使用领域，各取一个：
+1. 语言与交流（说话、写作、表达、沟通）。
+2. 情绪、感知或思维（感受、直觉、目光、判断、评价）。
+3. 工作或日常活动（任务、分析、决定、谈判、技术）。
+
+如果某个领域与目标词结合后并不自然，就改用一个真正常见、自然的搭配；宁可少给一个，也不要编造不自然的表达。
+
+参考（仅示意格式，不要照抄）：${COLLOCATION_EXAMPLES.join('；')}。
+
+每个搭配给出：简体中文 text、准确 pinyin、简短自然的西班牙语 translation，以及 category（communication / perception / work / other）。只返回符合 schema 的 JSON。`;
+}
+
+async function requestCollocations(entry: DictionaryEntry, context: string, model: string, apiKey: string): Promise<CollocationSet> {
+  const response = await fetch(`${API_BASE}/chat/completions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: 'user', content: buildCollocationPrompt(entry, context) }],
+      temperature: 0.3,
+      ...nonReasoningCompletion(500),
+      response_format: { type: 'json_schema', json_schema: { name: 'mo_reader_collocations', strict: true, schema: COLLOCATION_SCHEMA } },
+      provider: { require_parameters: true },
+    }),
+  });
+  if (!response.ok) throw await openRouterRequestError(response, 'OpenRouter rechazó las combinaciones');
+  const payload = await response.json() as unknown;
+  if (!isRecord(payload) || !Array.isArray(payload.choices) || !isRecord(payload.choices[0]) || !isRecord(payload.choices[0].message)) throw new Error('OpenRouter devolvió combinaciones incompletas.');
+  const content = nonEmptyString(payload.choices[0].message.content);
+  if (!content) throw new Error('OpenRouter no devolvió combinaciones.');
+  let raw: unknown;
+  try { raw = JSON.parse(content) as unknown; } catch { throw new Error('OpenRouter devolvió JSON inválido al generar combinaciones.'); }
+  return parseCollocationSet(raw, { word: entry.hanzi, model, usage: payload.usage });
+}
+
+export async function generateWordCollocations(entry: DictionaryEntry, context: string, settings: AiSettings, apiKey: string): Promise<CollocationSet> {
+  if (!apiKey.trim()) throw new Error('Configura la API key de OpenRouter en IA y voz.');
+  const primaryModel = settings.openRouterContextModel || settings.openRouterWordModel;
+  try {
+    return await requestCollocations(entry, context, primaryModel, apiKey);
+  } catch (primaryReason) {
+    if (!settings.openRouterContextFallbackModel || settings.openRouterContextFallbackModel === primaryModel) throw primaryReason;
+    return requestCollocations(entry, context, settings.openRouterContextFallbackModel, apiKey);
   }
 }
 

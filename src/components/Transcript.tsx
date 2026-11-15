@@ -1,5 +1,6 @@
 import { memo, type MutableRefObject } from 'react';
 import type { WordTiming } from '../domain/models';
+import { wordHighlightClass } from '../domain/word-highlights';
 
 const WORD_CHUNK_SIZE = 400;
 
@@ -7,6 +8,8 @@ interface TranscriptProps {
   words: readonly WordTiming[];
   renderedWordCount: number;
   savedWords: ReadonlySet<string>;
+  tutorWords: ReadonlySet<string>;
+  tutorAudioWords: ReadonlySet<string>;
   showSavedWords: boolean;
   selectionMode: boolean;
   selectionStart: number | null;
@@ -24,13 +27,20 @@ interface TranscriptChunkProps extends Omit<TranscriptProps, 'renderedWordCount'
   end: number;
 }
 
-const TranscriptChunk = memo(function TranscriptChunk({ words, start, end, savedWords, showSavedWords, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptChunkProps) {
+const TranscriptChunk = memo(function TranscriptChunk({ words, start, end, savedWords, tutorWords, tutorAudioWords, showSavedWords, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptChunkProps) {
   return words.slice(start, end).map((word, offset) => {
     const index = start + offset;
     const selected = selectionStart !== null && selectionEnd !== null && index >= Math.min(selectionStart, selectionEnd) && index <= Math.max(selectionStart, selectionEnd);
+    const text = word.text.trim();
+    const className = wordHighlightClass({
+      saved: showSavedWords && savedWords.has(text),
+      tutor: showSavedWords && tutorWords.has(text),
+      tutorAudio: showSavedWords && tutorAudioWords.has(text),
+      selected,
+    });
     return (
       <button
-        className={`word${showSavedWords && savedWords.has(word.text.trim()) ? ' saved' : ''}${selected ? ' excerpt-selected' : ''}`}
+        className={className}
         key={`${word.start}-${index}`}
         ref={(node) => { wordRefs.current[index] = node; }}
         onClick={() => onSingleTap(index)}
@@ -53,7 +63,7 @@ const TranscriptChunk = memo(function TranscriptChunk({ words, start, end, saved
   });
 });
 
-export const Transcript = memo(function Transcript({ words, renderedWordCount, savedWords, showSavedWords, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptProps) {
+export const Transcript = memo(function Transcript({ words, renderedWordCount, savedWords, tutorWords, tutorAudioWords, showSavedWords, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptProps) {
   const chunks = [];
   for (let start = 0; start < renderedWordCount; start += WORD_CHUNK_SIZE) {
     chunks.push(
@@ -63,6 +73,8 @@ export const Transcript = memo(function Transcript({ words, renderedWordCount, s
         start={start}
         end={Math.min(start + WORD_CHUNK_SIZE, renderedWordCount)}
         savedWords={savedWords}
+        tutorWords={tutorWords}
+        tutorAudioWords={tutorAudioWords}
         showSavedWords={showSavedWords}
         selectionMode={selectionMode}
         selectionStart={selectionStart}

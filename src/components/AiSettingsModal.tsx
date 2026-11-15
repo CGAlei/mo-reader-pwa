@@ -3,8 +3,9 @@ import type { AiSecrets, AiSettings } from '../domain/enrichment';
 import { maskSecret } from '../domain/enrichment';
 import { listAdultMandarinVoices, type AzureVoice } from '../services/azure-speech';
 import { getOpenRouterKeyInfo, testConfiguredOpenRouterModels, type OpenRouterKeyInfo } from '../services/openrouter';
-import { createEnrichmentBackup, getEnrichmentBackupSummary, restoreEnrichmentBackup, type EnrichmentBackupSummary } from '../services/enrichment-backup';
+import { createEnrichmentBackup, getEnrichmentBackupSummary, restoreEnrichmentBackup, verifyEnrichmentBackup, type EnrichmentBackupSummary } from '../services/enrichment-backup';
 import { getBackupStatus, type BackupStatus } from '../services/backup-status';
+import { formatBytes, getStorageEstimate, type StorageEstimate } from '../services/storage';
 import type { DictionaryIndex } from '../domain/models';
 import { TEXT_MODELS } from '../domain/text-models';
 import { getElevenLabsSubscription, listElevenLabsVoices, type ElevenLabsSubscription, type ElevenLabsVoice } from '../services/elevenlabs';
@@ -30,6 +31,7 @@ const AZURE_VOICES: AzureVoice[] = [
 
 export function AiSettingsModal({ initialSettings, initialSecrets, initialSessionListeningPreview, dictionary, onClose, onSave, onDataRestored }: AiSettingsModalProps) {
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const verifyInputRef = useRef<HTMLInputElement>(null);
   const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
   const [settings, setSettings] = useState(initialSettings);
   const [secrets, setSecrets] = useState(initialSecrets);
@@ -44,9 +46,11 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
   const [elevenLabsVoices, setElevenLabsVoices] = useState<ElevenLabsVoice[]>(() => initialSettings.elevenLabsVoiceId ? [{ voiceId: initialSettings.elevenLabsVoiceId, name: initialSettings.elevenLabsVoiceName || 'Voz guardada', category: 'saved', previewUrl: null }] : []);
   const [generationTab, setGenerationTab] = useState<'words' | 'context'>('words');
   const [ttsTab, setTtsTab] = useState<'azure' | 'elevenlabs'>('elevenlabs');
-  const [backupSummary, setBackupSummary] = useState<EnrichmentBackupSummary>({ words: 0, dictionaryWords: dictionary.size, audio: 0, events: 0, reviews: 0 });
-  const [transferring, setTransferring] = useState<'export' | 'import' | null>(null);
+  const [backupSummary, setBackupSummary] = useState<EnrichmentBackupSummary>({ words: 0, dictionaryWords: dictionary.size, audio: 0, events: 0, reviews: 0, collocations: 0, collocationAudio: 0, tutorExplanations: 0, tutorAudio: 0 });
+  const [transferring, setTransferring] = useState<'export' | 'import' | 'verify' | null>(null);
+  const [progress, setProgress] = useState<{ label: string; done: number; total: number } | null>(null);
   const [backupStatus, setBackupStatus] = useState<BackupStatus>(() => getBackupStatus());
+  const [storageEstimate, setStorageEstimate] = useState<StorageEstimate | null>(null);
   const [jiebaDiagnostic, setJiebaDiagnostic] = useState<JiebaDiagnostic | null>(null);
   const [testingJieba, setTestingJieba] = useState(false);
   const [openRouterAccount, setOpenRouterAccount] = useState<OpenRouterKeyInfo | null>(null);
@@ -61,6 +65,10 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
   useEffect(() => {
     void getEnrichmentBackupSummary(dictionary.size).then(setBackupSummary).catch(() => undefined);
   }, [dictionary.size]);
+
+  useEffect(() => {
+    void getStorageEstimate().then(setStorageEstimate).catch(() => undefined);
+  }, []);
 
   async function pasteSecret(key: keyof AiSecrets): Promise<void> {
     try {
@@ -168,9 +176,14 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
 
   async function exportBackup(): Promise<void> {
     setTransferring('export');
-    setStatus('Preparando JSON y audios…');
+    setStatus('Preparando el backup…');
+    setProgress(null);
     try {
-      const result = await createEnrichmentBackup(dictionary);
+      const estimate = await getStorageEstimate();
+      if (estimate && estimate.quota > 0 && estimate.quota - estimate.usage < 50 * 1024 * 1024) {
+        setStatus('Aviso: queda poco espacio local. El backup puede fallar si no hay sitio suficiente.');
+      }
+      const result = await createEnrichmentBackup(dictionary, (done, total) => setProgress({ label: 'Guardando', done, total }));
       const url = URL.createObjectURL(result.blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -178,7 +191,12 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      // El ZIP puede ser grande: damos margen a la descarga antes de liberar la
+      // URL y el archivo temporal, en lugar de revocar casi de inmediato.
+      window.setTimeout(() => {
+        URL.revokeObjectURL(url);
+        void result.cleanup().catch(() => undefined);
+      }, 60_000);
       setBackupSummary(result.summary);
       setBackupStatus(getBackupStatus());
       setStatus(`Backup completo · ${result.summary.dictionaryWords} palabras de diccionario, ${result.summary.words} en tu colección y ${result.summary.audio} audios.`);
@@ -186,24 +204,63 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
       setStatus(reason instanceof Error ? reason.message : 'No se pudo exportar el backup.');
     } finally {
       setTransferring(null);
+      setProgress(null);
     }
   }
 
   async function importBackup(file: File): Promise<void> {
     setTransferring('import');
     setStatus('Validando y restaurando el backup…');
+    setProgress(null);
     try {
-      const restored = await restoreEnrichmentBackup(file);
+      const estimate = await getStorageEstimate();
+      if (estimate && estimate.quota > 0 && estimate.quota - estimate.usage < 50 * 1024 * 1024) {
+        setStatus('Aviso: queda poco espacio local. La restauración puede fallar si no hay sitio suficiente.');
+      }
+      const restored = await restoreEnrichmentBackup(file, (done, total) => setProgress({ label: 'Restaurando', done, total }));
       const dictionaryWords = Math.max(restored.dictionaryWords, dictionary.size);
       setBackupSummary({ ...await getEnrichmentBackupSummary(dictionaryWords), dictionaryWords });
       setBackupStatus(getBackupStatus());
       onDataRestored();
-      setStatus(`Restauración completa · ${dictionaryWords} palabras de diccionario, ${restored.words} en tu colección y ${restored.audio} audios recuperados.`);
+      setStatus(`Restauración completa ✓ · ${dictionaryWords} palabras de diccionario, ${restored.words} en tu colección y ${restored.audio} audios recuperados.`);
     } catch (reason) {
       setStatus(reason instanceof Error ? reason.message : 'No se pudo restaurar el backup.');
     } finally {
       setTransferring(null);
+      setProgress(null);
       if (backupInputRef.current) backupInputRef.current.value = '';
+    }
+  }
+
+  async function verifyBackup(file: File): Promise<void> {
+    setTransferring('verify');
+    setStatus('Comprobando el backup sin modificar tus datos…');
+    try {
+      const verified = await verifyEnrichmentBackup(file);
+      setStatus(`Backup íntegro ✓ · ${verified.dictionaryWords} palabras de diccionario, ${verified.words} en tu colección y ${verified.audio} audios listos para restaurar.`);
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'No se pudo comprobar el backup.');
+    } finally {
+      setTransferring(null);
+      if (verifyInputRef.current) verifyInputRef.current.value = '';
+    }
+  }
+
+  async function checkForUpdate(): Promise<void> {
+    if (!('serviceWorker' in navigator)) { setStatus('Este navegador no admite service workers.'); return; }
+    setStatus('Buscando actualizaciones…');
+    try {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (!registration) { setStatus('La aplicación aún no está instalada como PWA.'); return; }
+      await registration.update();
+      if (registration.waiting) {
+        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        setStatus('Actualización encontrada. La aplicación se recargará sola.');
+      } else {
+        setStatus('Ya tienes la última versión.');
+      }
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'No se pudo comprobar la versión.');
     }
   }
 
@@ -291,13 +348,24 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
 
           <section className="settings-group backup-group">
             <div className="settings-group-heading"><strong>Datos y backup</strong><span>{backupSummary.words} palabras · {backupSummary.audio} audios · {backupSummary.reviews} repasos</span></div>
+            <p className="backup-storage-note">Incluye {backupSummary.collocations} palabras con combinaciones ({backupSummary.collocationAudio} audios) y {backupSummary.tutorExplanations} explicaciones del tutor ({backupSummary.tutorAudio} audios).</p>
             <p>El ZIP contiene un único JSON con palabras generadas, favoritos, estadísticas, progreso de lectura, tarjetas, repaso, historial de escucha y configuración, más los audios TTS. Nunca incluye tus API keys.</p>
             <p className={backupStatus.pendingChanges ? 'backup-pending' : 'backup-current'}>{backupStatus.pendingChanges ? `${backupStatus.pendingChanges} cambios sin respaldar` : backupStatus.lastBackupAt ? `Backup actualizado · ${new Date(backupStatus.lastBackupAt).toLocaleDateString()}` : 'Todavía no se creó un backup'}</p>
+            {storageEstimate && <p className="backup-storage-note">Uso local: {formatBytes(storageEstimate.usage)} de {formatBytes(storageEstimate.quota)} disponibles.</p>}
+            {progress && progress.total > 0 && <div className="backup-progress" role="status" aria-live="polite"><div className="backup-progress-bar"><i style={{ width: `${Math.min(100, Math.round((progress.done / progress.total) * 100))}%` }} /></div><span>{progress.label} {progress.done} de {progress.total}…</span></div>}
             <div className="backup-actions">
               <button type="button" disabled={transferring !== null} onClick={() => void exportBackup()}>{transferring === 'export' ? 'Preparando…' : 'Exportar backup'}</button>
               <button type="button" disabled={transferring !== null} onClick={() => backupInputRef.current?.click()}>{transferring === 'import' ? 'Restaurando…' : 'Restaurar backup'}</button>
+              <button type="button" disabled={transferring !== null} onClick={() => verifyInputRef.current?.click()}>{transferring === 'verify' ? 'Comprobando…' : 'Comprobar backup'}</button>
               <input ref={backupInputRef} className="hidden-input" type="file" accept=".zip,application/zip" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importBackup(file); }} />
+              <input ref={verifyInputRef} className="hidden-input" type="file" accept=".zip,application/zip" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void verifyBackup(file); }} />
             </div>
+          </section>
+
+          <section className="settings-group compact-group">
+            <div className="settings-group-heading"><strong>Aplicación</strong><span>Actualizaciones</span></div>
+            <p>Si has copiado una versión nueva a tu servidor, pulsa aquí para buscarla sin esperar.</p>
+            <button className="connection-test" type="button" onClick={() => void checkForUpdate()}>Buscar actualización</button>
           </section>
         </div>
 

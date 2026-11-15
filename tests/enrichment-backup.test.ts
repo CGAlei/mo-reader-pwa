@@ -23,7 +23,7 @@ describe('backup de contenido enriquecido', () => {
 
   it('normaliza un backup anterior sin exigir los nuevos registros', () => {
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 1, exportedAt: '2026-09-01T00:00:00.000Z', insights: [insight], events: [], audio: [] });
-    expect(parsed.version).toBe(12);
+    expect(parsed.version).toBe(14);
     expect(parsed.records).toEqual([]);
   });
 
@@ -31,7 +31,7 @@ describe('backup de contenido enriquecido', () => {
     const legacyInsight = { ...insight, word: '复苏', pinyin: '' };
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 2, exportedAt: '2026-09-01T00:00:00.000Z', insights: [legacyInsight], events: [], audio: [], records: [{ version: 1, word: '复苏', pinyin: '', meaning: 'recuperación', firstSeenAt: '2026-09-01T00:00:00.000Z', lastSeenAt: '2026-09-01T00:00:00.000Z', tapCount: 1, longPressCount: 1, insightGenerationCount: 1, audioPlayCount: 0, interestScore: 8, favorite: false, hasInsight: true, hasAudio: false, sessionIds: [] }], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS });
     expect(parsed.records[0].word).toBe('复苏');
-    expect(parsed.version).toBe(12);
+    expect(parsed.version).toBe(14);
   });
 
   it('conserva colección, progreso y configuración en la versión nueva', () => {
@@ -62,7 +62,7 @@ describe('backup de contenido enriquecido', () => {
 
   it('acepta un backup transitorio v5 sin incorporar el core estático', () => {
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 5, exportedAt: '2026-09-05T00:00:00.000Z', insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS, srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, lexicon: { path: 'dictionary/lexicon-core.v1.jsonl', schemaVersion: 1, entryCount: 2, sha256: 'abc123' } });
-    expect(parsed.version).toBe(12);
+    expect(parsed.version).toBe(14);
   });
 
   it('conserva una definición local generada dentro del único JSON v6', () => {
@@ -81,7 +81,7 @@ describe('backup de contenido enriquecido', () => {
     const dictionary = { version: 1, entries: dictionaryToLexicalEntries(parseDictionaryText(bundledLexiconText)) };
     const listening = { version: 1, settings: { version: 1, group: 'favorites', period: '30d', order: 'recent', direction: 'desc', sessionSize: 20, timerMinutes: 30 }, current: null, history: [] };
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 8, exportedAt: '2026-09-07T00:00:00.000Z', insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS, srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, dictionary, listening });
-    expect(parsed.version).toBe(12);
+    expect(parsed.version).toBe(14);
     expect(parsed.listening?.settings.group).toBe('favorites');
     const legacy = parseBackupManifest({ app: 'mo-reader-pwa', version: 7, exportedAt: '2026-09-06T00:00:00.000Z', insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS, srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, dictionary });
     expect(legacy.listening).toBeNull();
@@ -124,8 +124,61 @@ describe('backup de contenido enriquecido', () => {
   });
 
   it('rechaza versiones o fichas dañadas antes de tocar IndexedDB', () => {
-    expect(() => parseBackupManifest({ app: 'mo-reader-pwa', version: 13, insights: [], events: [], audio: [] })).toThrow(/compatible/);
+    expect(() => parseBackupManifest({ app: 'mo-reader-pwa', version: 15, insights: [], events: [], audio: [] })).toThrow(/compatible/);
     expect(() => parseBackupManifest({ app: 'mo-reader-pwa', version: 1, insights: [{ version: 2, word: '坏' }], events: [], audio: [] })).toThrow(/dañados/);
+  });
+
+  it('valida explicaciones y audios del tutor en backup v14', () => {
+    const dictionary = { version: 1, entries: dictionaryToLexicalEntries(parseDictionaryText(bundledLexiconText)) };
+    const tutorExplanation = {
+      version: 1,
+      id: '呈现\u0000展示',
+      targetWord: '呈现',
+      targetPinyin: 'chéngxiàn',
+      comparisonWords: ['展示'],
+      explanationZh: '“呈现”常用于客观显现某种状态或趋势，具有自然展现的画面感，与“展示”的主动摆出有所不同。',
+      huamianZh: '事物本身状态如画卷般缓缓显现',
+      distinctionsEs: 'Presentar un estado de forma natural vs mostrar activamente.',
+      generatedAt: '2026-11-02T00:00:00.000Z',
+      hasAudio: true,
+      audioKey: '呈现\u0000展示',
+    };
+    const tutorAudio = [{
+      version: 1,
+      key: '呈现\u0000展示',
+      file: 'tutor-audio/%E5%91%88%E7%8E%B0%00%E5%B1%95%E7%A4%BA.mp3',
+      mimeType: 'audio/mpeg',
+      durationSeconds: 45,
+      source: 'external' as const,
+      generatedAt: '2026-11-02T00:00:00.000Z',
+    }];
+    const parsed = parseBackupManifest({
+      app: 'mo-reader-pwa',
+      version: 14,
+      exportedAt: '2026-11-02T00:00:00.000Z',
+      insights: [],
+      events: [],
+      audio: [],
+      records: [],
+      readerState: { progress: {}, preferences: {}, lastSessionId: null },
+      aiSettings: DEFAULT_AI_SETTINGS,
+      srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } },
+      dictionary,
+      listening: { version: 3, settings: { version: 1, group: 'all', period: '30d', order: 'recent', direction: 'desc', sessionSize: 20, timerMinutes: 30 }, current: null, sessionPreview: null, history: [], exposureEvents: [] },
+      contextualExplanations: [],
+      contextualAudio: [],
+      contextualActivity: [],
+      collocations: [],
+      collocationAudio: [],
+      collocationActivity: [],
+      tutorExplanations: [tutorExplanation],
+      tutorAudio,
+    });
+    expect(parsed.version).toBe(14);
+    expect(parsed.tutorExplanations).toHaveLength(1);
+    expect(parsed.tutorExplanations[0].targetWord).toBe('呈现');
+    expect(parsed.tutorAudio).toHaveLength(1);
+    expect(parsed.tutorAudio[0].durationSeconds).toBe(45);
   });
 
   it('rechaza un historial de escucha v8 incompleto', () => {

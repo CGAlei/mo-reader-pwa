@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WordRecord } from '../src/domain/enrichment';
-import { matchesWordSearch, pinyinSearchAliases, queryWordRecords } from '../src/domain/word-collection';
+import { isFreeLookupQuery, matchesWordSearch, pinyinSearchAliases, queryWordRecords } from '../src/domain/word-collection';
 
 function record(word: string, pinyin: string, meaning: string, overrides: Partial<WordRecord> = {}): WordRecord {
   return { version: 2, word, pinyin, meaning, firstSeenAt: '2026-08-01T12:00:00.000Z', lastSeenAt: '2026-09-01T12:00:00.000Z', tapCount: 1, longPressCount: 0, insightGenerationCount: 0, audioPlayCount: 0, interestScore: 1, favorite: false, tags: [], collectionStatus: 'active', partOfSpeech: [], semanticTags: [], relatedWords: [], hasInsight: false, hasAudio: false, sessionIds: [], ...overrides } as WordRecord;
@@ -69,5 +69,35 @@ describe('colección de palabras', () => {
     const trisyllables = queryWordRecords(records, { search: '', period: 'all', state: 'all', sort: 'recent', direction: 'desc', syllables: 'triPlus' });
     expect(bisyllables.map((item) => item.word)).toEqual(['学习']);
     expect(trisyllables.map((item) => item.word)).toEqual(['中国人']);
+  });
+
+  it('filtra por contenido: audio, combinaciones o tutor', () => {
+    const records = [
+      record('学习', 'xuéxí', 'estudiar', { hasAudio: true }),
+      record('工作', 'gōngzuò', 'trabajar', { hasInsight: true }),
+      record('支配', 'zhīpèi', 'dominar'),
+    ];
+    const withAudio = queryWordRecords(records, { search: '', period: 'all', state: 'all', sort: 'recent', direction: 'desc', content: 'audio' });
+    const withTutor = queryWordRecords(records, { search: '', period: 'all', state: 'all', sort: 'recent', direction: 'desc', content: 'tutor', tutorWords: new Set(['工作']) });
+    const withCollocations = queryWordRecords(records, { search: '', period: 'all', state: 'all', sort: 'recent', direction: 'desc', content: 'collocations', collocationWords: new Set(['支配']) });
+    expect(withAudio.map((item) => item.word)).toEqual(['学习']);
+    expect(withTutor.map((item) => item.word)).toEqual(['工作']);
+    expect(withCollocations.map((item) => item.word)).toEqual(['支配']);
+  });
+
+  it('acepta consultas libres solo con hanzi y sin espacios', () => {
+    expect(isFreeLookupQuery('研究生')).toBe(true);
+    expect(isFreeLookupQuery('  研究生  ')).toBe(true);
+    expect(isFreeLookupQuery('中国人')).toBe(true);
+  });
+
+  it('rechaza consultas libres vacías, latinas, pinyin, con espacios o demasiado largas', () => {
+    expect(isFreeLookupQuery('')).toBe(false);
+    expect(isFreeLookupQuery('   ')).toBe(false);
+    expect(isFreeLookupQuery('hello')).toBe(false);
+    expect(isFreeLookupQuery('yánjiūshēng')).toBe(false);
+    expect(isFreeLookupQuery('研究生 learning')).toBe(false);
+    expect(isFreeLookupQuery('研究生，')).toBe(false);
+    expect(isFreeLookupQuery('学'.repeat(21))).toBe(false);
   });
 });
