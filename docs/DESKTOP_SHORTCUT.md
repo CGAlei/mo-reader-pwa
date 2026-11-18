@@ -71,12 +71,17 @@ actualizar con `git pull && npm ci && npm run build`.
 2. Busca **Mo Reader** y ábrelo.
 
 En la primera pulsación verás una notificación «Compilando la aplicación…» si
-el código cambió, y después «Mo Reader listo». El navegador se abre en
-`http://127.0.0.1:4173/`.
+el código cambió, y después «Mo Reader listo». Se abre **una ventana de
+aplicación** (sin pestañas ni barra de direcciones), igual que las webapps de
+Omarchy, apuntando a `http://127.0.0.1:4173/`.
 
-Si el servidor ya estaba corriendo, solo se abre la ventana del navegador.
+Si ya hay una ventana «Mo Reader» abierta, el lanzador la enfoca en lugar de
+abrir otra.
 
 ### Instalar como aplicación (recomendado, una sola vez por equipo)
+
+La ventana de aplicación ya se comporta como un programa independiente. Si
+además quieres que Chromium/Brave la registre como PWA instalada:
 
 1. Abre Mo Reader desde el lanzador.
 2. En Chromium, usa **Instalar app** (icono en la barra de direcciones o menú
@@ -206,5 +211,9 @@ desde la configuración del navegador para el sitio `127.0.0.1:4173`.
 - Si algún archivo de `src/`, `public/`, `index.html`, `package.json` o
   `vite.config.ts` es más nuevo que `dist/index.html`, recompila.
 - Lanza `npm run preview` en segundo plano, con el log en
-  `/tmp/mo-reader-preview.log`, y abre el navegador cuando el puerto responde.
+  `/tmp/mo-reader-preview.log`, y abre una ventana de aplicación con
+  `omarchy-launch-or-focus-webapp` (respaldo: `omarchy-launch-webapp`,
+  `omarchy-launch-browser`, `xdg-open`).
+- Usa el navegador por defecto de Omarchy, por lo que comparte perfil y datos
+  (IndexedDB, SRS, permisos de carpeta) con la pestaña que ya usabas.
 - No abre ninguna ventana de terminal.
