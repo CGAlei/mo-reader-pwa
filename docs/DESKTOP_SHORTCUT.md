@@ -1,0 +1,210 @@
+# Acceso directo «Mo Reader» en el menú de aplicaciones
+
+Este documento explica cómo activar, en cualquier computadora, el acceso
+directo que abre la webapp Mo Reader sin escribir comandos ni ver ventanas de
+terminal.
+
+El acceso directo hace por ti estos pasos, que son fáciles de olvidar:
+
+```bash
+cd ~/mo-reader-pwa
+npm run build      # solo si el código cambió
+npm run preview    # servidor en http://127.0.0.1:4173
+```
+
+No modifica Hyprland, no añade atajos de teclado y no toca tu configuración
+personal. Solo crea dos archivos en tu carpeta de usuario.
+
+---
+
+## 1. Requisitos
+
+- **Omarchy** (con `omarchy-launch-browser` y `omarchy-notification-send`).
+- **Node.js ≥ 22.12** y **npm**. Con `mise` basta con tenerlo instalado; el
+  lanzador añade los shims automáticamente.
+- **Chromium o Chrome** para instalar la PWA y elegir carpetas de biblioteca.
+
+Comprueba Node:
+
+```bash
+node -v
+```
+
+Debe mostrar `v22.12` o superior.
+
+---
+
+## 2. Instalación en una computadora nueva
+
+```bash
+# 1. Copia el proyecto
+git clone https://github.com/CGAlei/mo-reader-pwa.git
+cd mo-reader-pwa
+
+# 2. Instala dependencias y compila una vez
+npm ci
+npm run build
+
+# 3. Activa el acceso directo
+./scripts/install-desktop-shortcut.sh
+```
+
+El último comando imprime algo así:
+
+```text
+Acceso directo instalado:
+  Lanzador: /home/tu-usuario/.local/bin/mo-reader-web -> /home/tu-usuario/mo-reader-pwa/scripts/mo-reader-web
+  Menú:     /home/tu-usuario/.local/share/applications/mo-reader.desktop
+```
+
+No es necesario reiniciar la sesión.
+
+Si el repositorio ya existía, ejecuta de nuevo solo el paso 3 después de
+actualizar con `git pull && npm ci && npm run build`.
+
+---
+
+## 3. Cómo se usa
+
+1. Abre el lanzador de aplicaciones con **SUPER + SPACE** y elige la sección
+   **Apps**.
+2. Busca **Mo Reader** y ábrelo.
+
+En la primera pulsación verás una notificación «Compilando la aplicación…» si
+el código cambió, y después «Mo Reader listo». El navegador se abre en
+`http://127.0.0.1:4173/`.
+
+Si el servidor ya estaba corriendo, solo se abre la ventana del navegador.
+
+### Instalar como aplicación (recomendado, una sola vez por equipo)
+
+1. Abre Mo Reader desde el lanzador.
+2. En Chromium, usa **Instalar app** (icono en la barra de direcciones o menú
+   ⋮ → «Transmitir, guardar y compartir» → «Instalar página como app»).
+3. A partir de ahí puedes abrirla desde el menú de aplicaciones como cualquier
+   otro programa y funciona sin conexión gracias al service worker.
+
+---
+
+## 4. Dónde queda todo
+
+| Qué | Ruta |
+|---|---|
+| Lanzador (symlink) | `~/.local/bin/mo-reader-web` |
+| Script real | `<repo>/scripts/mo-reader-web` |
+| Entrada del menú | `~/.local/share/applications/mo-reader.desktop` |
+| Log del build y servidor | `/tmp/mo-reader-preview.log` |
+| Datos, SRS y ajustes | IndexedDB del origen `http://127.0.0.1:4173` |
+
+> **Importante:** no cambies el puerto ni uses otra URL (`localhost`, otra IP)
+> para la misma biblioteca de datos. Cada origen guarda sus propios datos y
+> permisos de carpeta.
+
+---
+
+## 5. Comandos útiles
+
+Ejecutables desde cualquier carpeta:
+
+```bash
+mo-reader-web status      # ¿está corriendo? muestra el PID
+mo-reader-web stop        # detiene el servidor
+mo-reader-web --rebuild   # fuerza compilación completa antes de abrir
+mo-reader-web --verbose   # muestra progreso mientras espera al servidor
+mo-reader-web --help      # ayuda
+```
+
+Variables opcionales:
+
+```bash
+MO_READER_PORT=5000 mo-reader-web     # otro puerto
+MO_READER_NO_OPEN=1 mo-reader-web     # servidor sin abrir navegador
+```
+
+---
+
+## 6. Problemas comunes
+
+**El puerto 4173 está ocupado**
+
+```bash
+mo-reader-web stop
+mo-reader-web status
+```
+
+Si otra aplicación usa el puerto, cierra esa aplicación o usa
+`MO_READER_PORT` (recuerda que cambia el origen de los datos).
+
+**«command not found: mo-reader-web»**
+
+`~/.local/bin` debe estar en el `PATH`. Abre una terminal nueva o ejecuta:
+
+```bash
+hash -r
+```
+
+**No aparece «Mo Reader» en el menú**
+
+```bash
+update-desktop-database ~/.local/share/applications
+```
+
+Comprueba también que el archivo existe:
+
+```bash
+cat ~/.local/share/applications/mo-reader.desktop
+```
+
+**La compilación falla**
+
+```bash
+npm run check
+tail -n 60 /tmp/mo-reader-preview.log
+```
+
+El lanzador muestra una notificación crítica cuando falla.
+
+**Faltan dependencias**
+
+```bash
+cd <repo>
+npm ci
+```
+
+**La biblioteca pide permiso otra vez**
+
+Chromium pide reconfirmar el acceso a la carpeta después de reiniciar. Usa el
+botón **Reconectar** en la app. No cambies la ruta ni el puerto.
+
+**Uso offline**
+
+El service worker se instala al abrir la app una vez. Después, la app abre sin
+red. Si actualizas el proyecto, `mo-reader-web` recompila y la app muestra
+«Nueva versión disponible».
+
+---
+
+## 7. Desinstalar
+
+```bash
+cd <repo>
+./scripts/install-desktop-shortcut.sh --uninstall
+```
+
+Elimina el lanzador y la entrada del menú. **No** borra el repositorio, la
+biblioteca de sesiones ni tus datos (IndexedDB). Para borrar los datos, hazlo
+desde la configuración del navegador para el sitio `127.0.0.1:4173`.
+
+---
+
+## 8. Cómo funciona por dentro
+
+- `scripts/mo-reader-web` resuelve la raíz del repositorio desde su propia
+  ubicación (`readlink -f`), por lo que funciona aunque la carpeta tenga otro
+  nombre o esté en otra ruta.
+- Si `127.0.0.1:4173` responde, no recompila ni inicia otro servidor.
+- Si algún archivo de `src/`, `public/`, `index.html`, `package.json` o
+  `vite.config.ts` es más nuevo que `dist/index.html`, recompila.
+- Lanza `npm run preview` en segundo plano, con el log en
+  `/tmp/mo-reader-preview.log`, y abre el navegador cuando el puerto responde.
+- No abre ninguna ventana de terminal.

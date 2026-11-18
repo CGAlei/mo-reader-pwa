@@ -58,6 +58,21 @@ La app compilada queda en `dist/`. `npm run build` también genera el service
 worker con la lista completa de recursos offline (interfaz, modales, fuentes y
 segmentador).
 
+## Acceso directo en el menú de aplicaciones (Omarchy)
+
+Para abrir la webapp sin escribir comandos: búscala como **Mo Reader** en el
+lanzador de aplicaciones.
+
+```bash
+cd mo-reader-pwa
+npm ci
+npm run build
+./scripts/install-desktop-shortcut.sh
+```
+
+Instrucciones completas, comandos útiles y solución de problemas:
+[docs/DESKTOP_SHORTCUT.md](docs/DESKTOP_SHORTCUT.md).
+
 ## Uso offline en Android con SimpleHTTP
 
 1. Copia la carpeta `dist/` al teléfono.
@@ -95,6 +110,7 @@ Tema/Importado/Nombre de sesión/
 ## Documentación
 
 - [Instalación](docs/INSTALLATION.md)
+- [Acceso directo en el menú](docs/DESKTOP_SHORTCUT.md)
 - [Manual de uso](docs/USER_MANUAL.md)
 - [Funciones y límites](docs/FEATURES.md)
 - [Precauciones y seguridad](docs/SECURITY.md)
