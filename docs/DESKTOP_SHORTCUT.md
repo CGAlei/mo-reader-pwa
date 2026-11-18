@@ -9,7 +9,7 @@ El acceso directo hace por ti estos pasos, que son fáciles de olvidar:
 ```bash
 cd ~/mo-reader-pwa
 npm run build      # solo si el código cambió
-npm run preview    # servidor en http://127.0.0.1:4173
+npm run preview    # servidor en http://localhost:5173
 ```
 
 No modifica Hyprland, no añade atajos de teclado y no toca tu configuración
@@ -73,7 +73,7 @@ actualizar con `git pull && npm ci && npm run build`.
 En la primera pulsación verás una notificación «Compilando la aplicación…» si
 el código cambió, y después «Mo Reader listo». Se abre **una ventana de
 aplicación** (sin pestañas ni barra de direcciones), igual que las webapps de
-Omarchy, apuntando a `http://127.0.0.1:4173/`.
+Omarchy, apuntando a `http://localhost:5173/`.
 
 Si ya hay una ventana «Mo Reader» abierta, el lanzador la enfoca en lugar de
 abrir otra.
@@ -99,11 +99,12 @@ además quieres que Chromium/Brave la registre como PWA instalada:
 | Script real | `<repo>/scripts/mo-reader-web` |
 | Entrada del menú | `~/.local/share/applications/mo-reader.desktop` |
 | Log del build y servidor | `/tmp/mo-reader-preview.log` |
-| Datos, SRS y ajustes | IndexedDB del origen `http://127.0.0.1:4173` |
+| Datos, SRS y ajustes | IndexedDB del origen `http://localhost:5173` |
 
-> **Importante:** no cambies el puerto ni uses otra URL (`localhost`, otra IP)
-> para la misma biblioteca de datos. Cada origen guarda sus propios datos y
-> permisos de carpeta.
+> **Importante:** la URL canónica es `http://localhost:5173/`. No la cambies
+> (`127.0.0.1`, otra IP, otro puerto): cada origen guarda sus propios datos,
+> permisos de carpeta y service worker. Por eso `npm run dev` usa el puerto
+> **5174** y nunca puede ocupar el origen de la app real.
 
 ---
 
@@ -119,10 +120,11 @@ mo-reader-web --verbose   # muestra progreso mientras espera al servidor
 mo-reader-web --help      # ayuda
 ```
 
-Variables opcionales:
+Variables opcionales (cambian el origen: úsalas solo para pruebas):
 
 ```bash
 MO_READER_PORT=5000 mo-reader-web     # otro puerto
+MO_READER_HOST=127.0.0.1 mo-reader-web
 MO_READER_NO_OPEN=1 mo-reader-web     # servidor sin abrir navegador
 ```
 
@@ -130,15 +132,16 @@ MO_READER_NO_OPEN=1 mo-reader-web     # servidor sin abrir navegador
 
 ## 6. Problemas comunes
 
-**El puerto 4173 está ocupado**
+**El puerto 5173 está ocupado**
 
 ```bash
 mo-reader-web stop
 mo-reader-web status
 ```
 
-Si otra aplicación usa el puerto, cierra esa aplicación o usa
-`MO_READER_PORT` (recuerda que cambia el origen de los datos).
+Si otra aplicación usa el puerto, ciérrala. No uses `MO_READER_PORT` para la
+biblioteca real: cambiaría el origen y verías datos vacíos. Para pruebas usa
+`npm run dev` (puerto 5174) o un perfil de navegador distinto.
 
 **«command not found: mo-reader-web»**
 
@@ -158,6 +161,21 @@ Comprueba también que el archivo existe:
 
 ```bash
 cat ~/.local/share/applications/mo-reader.desktop
+```
+
+**Aparecen dos «Mo Reader» en el menú**
+
+Pasa si además se creó una webapp con `omarchy-webapp-install`, que genera
+`~/.local/share/applications/Mo Reader.desktop`. Esa entrada apunta a
+`http://localhost:5173/` pero **no arranca el servidor**, así que falla si la
+app no está sirviéndose. El lanzador del proyecto es `mo-reader.desktop`.
+
+Elimina la duplicada con:
+
+```bash
+omarchy-webapp-remove "Mo Reader"
+# o bien
+rm "$HOME/.local/share/applications/Mo Reader.desktop"
 ```
 
 **La compilación falla**
@@ -198,7 +216,7 @@ cd <repo>
 
 Elimina el lanzador y la entrada del menú. **No** borra el repositorio, la
 biblioteca de sesiones ni tus datos (IndexedDB). Para borrar los datos, hazlo
-desde la configuración del navegador para el sitio `127.0.0.1:4173`.
+desde la configuración del navegador para el sitio `localhost:5173`.
 
 ---
 
@@ -207,7 +225,7 @@ desde la configuración del navegador para el sitio `127.0.0.1:4173`.
 - `scripts/mo-reader-web` resuelve la raíz del repositorio desde su propia
   ubicación (`readlink -f`), por lo que funciona aunque la carpeta tenga otro
   nombre o esté en otra ruta.
-- Si `127.0.0.1:4173` responde, no recompila ni inicia otro servidor.
+- Si `localhost:5173` responde, no recompila ni inicia otro servidor.
 - Si algún archivo de `src/`, `public/`, `index.html`, `package.json` o
   `vite.config.ts` es más nuevo que `dist/index.html`, recompila.
 - Lanza `npm run preview` en segundo plano, con el log en

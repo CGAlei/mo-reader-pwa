@@ -3,7 +3,7 @@
 #
 # Uso:
 #   mo-reader-web            Reutiliza el servidor si ya corre; si no, compila
-#                            lo necesario y sirve la app en 127.0.0.1:4173.
+#                            lo necesario y sirve la app en localhost:5173.
 #   mo-reader-web status     Indica si el servidor responde y su PID.
 #   mo-reader-web stop       Detiene el servidor.
 #   mo-reader-web --rebuild  Fuerza una compilación completa antes de servir.
@@ -15,8 +15,11 @@ set -uo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 REPO="$(cd "$(dirname "$SELF")/.." && pwd)"
-PORT="${MO_READER_PORT:-4173}"
-URL="http://127.0.0.1:${PORT}/"
+# Ojo: el origen (esquema + host + puerto) define dónde viven los datos.
+# "localhost:5173" es el origen que ya usa la biblioteca existente.
+PORT="${MO_READER_PORT:-5173}"
+HOST="${MO_READER_HOST:-localhost}"
+URL="http://${HOST}:${PORT}/"
 LOG="${MO_READER_LOG:-/tmp/mo-reader-preview.log}"
 PID_FILE="/tmp/mo-reader-preview.pid"
 
@@ -135,7 +138,7 @@ fi
 
 (
   cd "$REPO" || exit 1
-  nohup npm run preview >>"$LOG" 2>&1 &
+  nohup npm run preview -- --host "$HOST" --port "$PORT" --strictPort >>"$LOG" 2>&1 &
   echo $! >"$PID_FILE"
 )
 
