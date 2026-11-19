@@ -1381,10 +1381,17 @@ button.import-button { color: inherit; }
    900 px se recupera el comportamiento fluido y el layout móvil. */
 @media (min-width: 900px) and (pointer: fine) {
   :root { --app-height: min(100dvh - 48px, 780px); }
+  /* Las franjas laterales usan el mismo tono que la tarjeta (antes el azul de
+     --mo-shell), así dejan de verse como bandas de otro color. */
+  body {
+    background:
+      radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--mo-accent) 7%, transparent), transparent 38rem),
+      color-mix(in srgb, var(--mo-bg) 88%, black);
+  }
   #root { display: grid; place-items: center; }
   .app-shell {
     height: var(--app-height);
-    border: 1px solid color-mix(in srgb, var(--mo-border) 70%, transparent);
+    border: 1px solid color-mix(in srgb, var(--mo-border) 55%, transparent);
     border-radius: 18px;
     overflow: hidden;
     box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
