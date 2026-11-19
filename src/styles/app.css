@@ -172,6 +172,11 @@ button.import-button { color: inherit; }
 .muted { color: #a9ada9; }
 .message { padding: 14px 18px; margin-bottom: 14px; }
 .error { border-color: rgba(239, 119, 107, 0.45); color: #ffc2ba; }
+.notice { display: flex; align-items: center; gap: 12px; justify-content: space-between; border-color: rgba(185, 210, 189, 0.35); color: var(--mo-text); }
+.notice span { min-width: 0; }
+.notice-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.notice button { min-height: 36px; padding: 0 12px; border: 1px solid var(--mo-accent); border-radius: 9px; background: color-mix(in srgb, var(--mo-accent) 14%, transparent); color: var(--mo-accent); font-weight: 700; cursor: pointer; }
+.notice .notice-dismiss { min-width: 36px; padding: 0 8px; border: 0; background: transparent; color: var(--mo-muted); font-size: 1.2rem; font-weight: 400; }
 .update-banner {
   position: fixed;
   z-index: 120;
@@ -191,7 +196,6 @@ button.import-button { color: inherit; }
   box-shadow: 0 14px 38px rgba(0, 0, 0, 0.48);
 }
 .update-banner button { min-height: 40px; border: 0; border-radius: 10px; padding: 0 14px; background: var(--mo-accent); color: var(--mo-accent-ink); font-weight: 800; }
-.update-banner .update-banner-dismiss { min-width: 40px; padding: 0 10px; background: transparent; color: inherit; font-size: 1.2rem; font-weight: 400; }
 
 .backup-reminder {
   position: fixed;

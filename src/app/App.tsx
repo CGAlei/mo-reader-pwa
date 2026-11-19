@@ -229,7 +229,7 @@ export function App() {
   const [loading, setLoading] = useState('');
   const [error, setError] = useState('');
   const [translationStatus, setTranslationStatus] = useState('');
-  const [translationNotice, setTranslationNotice] = useState<{ kind: 'info' | 'translation'; message: string; action?: { label: string; run: () => void } } | null>(null);
+  const [translationNotice, setTranslationNotice] = useState<{ message: string; action?: { label: string; run: () => void } } | null>(null);
   const [wordTtsPreference, setWordTtsPreference] = useState<WordTtsPreference>(() => {
     const stored = localStorage.getItem(WORD_TTS_PREFERENCE_KEY);
     return stored === 'azure-speech' || stored === 'elevenlabs' ? stored : 'auto';
@@ -478,15 +478,6 @@ export function App() {
   useEffect(() => {
     if (!aiSettingsOpen) setBackupStatus(getBackupStatus());
   }, [aiSettingsOpen]);
-
-  useEffect(() => {
-    if (isFolderWritable()) return;
-    console.info('[Mo Reader] Este navegador no expone la File System Access API: las escrituras en carpetas se sustituyen por guardado local y descarga.');
-    setTranslationNotice((current) => current ?? {
-      kind: 'info',
-      message: 'Este navegador no permite escribir en carpetas. Las traducciones se guardarán en el dispositivo y podrás descargarlas. Para escribir directamente usa Chromium.',
-    });
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1442,7 +1433,7 @@ export function App() {
 
     if (translationAbortRef.current && !translationAbortRef.current.signal.aborted) {
       console.warn('[Mo Reader] Ya hay una traducción en curso.');
-      setTranslationNotice({ kind: 'translation', message: 'Ya hay una traducción en curso. Espera o pulsa Pausar.' });
+      setTranslationNotice({ message: 'Ya hay una traducción en curso. Espera o pulsa Pausar.' });
       return;
     }
     // Autocuración: un intento anterior abortado no debe bloquear el botón.
@@ -1503,12 +1494,11 @@ export function App() {
           const created = restored.find((candidate) => candidate.id === session.id);
           setSessions(restored);
           if (created) await loadSession(created, false);
-          setTranslationNotice({ kind: 'translation', message: 'Traducción guardada en la carpeta de la sesión.', action: { label: 'Descargar copia', run: download } });
+          setTranslationNotice({ message: 'Traducción guardada en la carpeta de la sesión.', action: { label: 'Descargar copia', run: download } });
         } catch (reason) {
           console.warn('[Mo Reader] No se pudo escribir el .es.json en la carpeta; queda guardada en el dispositivo.', reason);
           applyLocalTranslation(session, result);
           setTranslationNotice({
-            kind: 'translation',
             message: 'No se pudo escribir en la carpeta; la traducción quedó guardada en este dispositivo.',
             action: { label: 'Descargar .es.json', run: download },
           });
@@ -1516,7 +1506,6 @@ export function App() {
       } else {
         applyLocalTranslation(session, result);
         setTranslationNotice({
-          kind: 'translation',
           message: isFolderWritable() ? 'Traducción guardada en este dispositivo.' : 'Este navegador no puede escribir en carpetas: la traducción quedó guardada en el dispositivo.',
           action: { label: 'Descargar .es.json', run: download },
         });
@@ -1586,7 +1575,7 @@ export function App() {
     setLoading('Cargando sesión…');
     setTranslationStatus('');
     setTranslationResumeProgress(null);
-    setTranslationNotice((current) => current?.kind === 'info' ? current : null);
+    setTranslationNotice(null);
     setError('');
     void getSessionTranslationJobProgress(session.id).then((progress) => {
       if (requestId === sessionLoadRequestRef.current) setTranslationResumeProgress(progress);
@@ -2291,7 +2280,7 @@ export function App() {
       {loading && <div className="message">{loading}</div>}
       {error && <div className="message error">{error}</div>}
       {needsLibraryPermission && <div className="message reconnect-message"><span>Chrome necesita permiso para volver a abrir tu biblioteca.</span><button onClick={() => void reconnectDirectory()}>Reconectar</button></div>}
-      {translationNotice && <div className="update-banner" role="status"><span>{translationNotice.message}</span><div style={{ display: 'flex', gap: 8 }}>{translationNotice.action && <button onClick={translationNotice.action.run}>{translationNotice.action.label}</button>}<button className="update-banner-dismiss" onClick={() => setTranslationNotice(null)} aria-label="Descartar aviso">×</button></div></div>}
+      {translationNotice && <div className="message notice" role="status"><span>{translationNotice.message}</span><div className="notice-actions">{translationNotice.action && <button onClick={translationNotice.action.run}>{translationNotice.action.label}</button>}<button className="notice-dismiss" onClick={() => setTranslationNotice(null)} aria-label="Descartar aviso">×</button></div></div>}
       {updateRegistration && <div className="update-banner" role="status"><span>Nueva versión disponible.</span><button onClick={() => void applyUpdate()}>Actualizar ahora</button></div>}
       {showBackupReminder && <div className="backup-reminder" role="status"><span>Tienes cambios sin respaldar. El audio TTS cuesta créditos; guarda un backup.</span><button onClick={() => { setBackupReminderDismissed(true); openAiSettings(); }}>Hacer backup</button><button className="backup-reminder-dismiss" onClick={() => setBackupReminderDismissed(true)} aria-label="Descartar aviso">×</button></div>}
 
