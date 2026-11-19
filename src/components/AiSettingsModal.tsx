@@ -33,6 +33,8 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
   const backupInputRef = useRef<HTMLInputElement>(null);
   const verifyInputRef = useRef<HTMLInputElement>(null);
   const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
+  const [installedVersion, setInstalledVersion] = useState<string | null>(null);
   const [settings, setSettings] = useState(initialSettings);
   const [secrets, setSecrets] = useState(initialSecrets);
   const [sessionListeningPreview, setSessionListeningPreview] = useState(initialSessionListeningPreview);
@@ -68,6 +70,28 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
 
   useEffect(() => {
     void getStorageEstimate().then(setStorageEstimate).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    // Identificadores de versión: el del service worker activo (contenido en
+    // caché) y el del sw.js que sirve el servidor ahora mismo.
+    void (async () => {
+      const readVersion = async (url: string): Promise<string | null> => {
+        try {
+          const response = await fetch(url, { cache: 'no-store' });
+          if (!response.ok) return null;
+          const text = await response.text();
+          return /PRECACHE_VERSION\s*=\s*"([^"]+)"/.exec(text)?.[1] ?? null;
+        } catch { return null; }
+      };
+      const base = import.meta.env.BASE_URL;
+      setServerVersion(await readVersion(`${base}sw.js`));
+      try {
+        const cacheNames = await caches.keys();
+        const shell = cacheNames.filter((name) => name.startsWith('mo-reader-shell-')).sort();
+        setInstalledVersion(shell.at(-1)?.replace('mo-reader-shell-', '') ?? null);
+      } catch { /* sin Cache API */ }
+    })();
   }, []);
 
   async function pasteSecret(key: keyof AiSecrets): Promise<void> {
@@ -252,12 +276,37 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
     try {
       const registration = await navigator.serviceWorker.getRegistration();
       if (!registration) { setStatus('La aplicación aún no está instalada como PWA.'); return; }
+
+      const waitForWorker = (worker: ServiceWorker | null, timeoutMs = 15_000): Promise<ServiceWorker | null> => new Promise((resolve) => {
+        if (!worker) { resolve(null); return; }
+        if (worker.state === 'installed' || worker.state === 'activated' || worker.state === 'redundant') { resolve(worker); return; }
+        const timer = window.setTimeout(() => { worker.removeEventListener('statechange', onChange); resolve(worker); }, timeoutMs);
+        const onChange = () => {
+          if (worker.state === 'installed' || worker.state === 'activated' || worker.state === 'redundant') {
+            window.clearTimeout(timer);
+            worker.removeEventListener('statechange', onChange);
+            resolve(worker);
+          }
+        };
+        worker.addEventListener('statechange', onChange);
+      });
+
       await registration.update();
-      if (registration.waiting) {
-        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+
+      let waiting = registration.waiting;
+      if (!waiting) {
+        // `update()` resuelve antes de que el worker nuevo llegue a "installed":
+        // esperamos el cambio de estado para no decir "última versión" por error.
+        const worker = await waitForWorker(registration.installing);
+        waiting = registration.waiting ?? (worker?.state === 'installed' ? worker : null);
+      }
+
+      if (waiting) {
+        waiting.postMessage({ type: 'SKIP_WAITING' });
         setStatus('Actualización encontrada. La aplicación se recargará sola.');
+        window.setTimeout(() => window.location.reload(), 1_200);
       } else {
-        setStatus('Ya tienes la última versión.');
+        setStatus(`Ya tienes la última versión (${serverVersion ?? 'versión desconocida'}).`);
       }
     } catch (reason) {
       setStatus(reason instanceof Error ? reason.message : 'No se pudo comprobar la versión.');
@@ -365,6 +414,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
           <section className="settings-group compact-group">
             <div className="settings-group-heading"><strong>Aplicación</strong><span>Actualizaciones</span></div>
             <p>Si has copiado una versión nueva a tu servidor, pulsa aquí para buscarla sin esperar.</p>
+            <p className="backup-storage-note">Instalada: {installedVersion ?? '—'} · Servidor: {serverVersion ?? '—'}</p>
             <button className="connection-test" type="button" onClick={() => void checkForUpdate()}>Buscar actualización</button>
           </section>
         </div>
