@@ -84,10 +84,10 @@ open_app() {
   # Ventana de webapp (sin pestañas ni barra de direcciones), igual que las
   # webapps de Omarchy. Si ya hay una ventana con este título, la enfoca.
   if command -v omarchy-launch-or-focus-webapp >/dev/null 2>&1; then
-    omarchy-launch-or-focus-webapp "Mo Reader" "$URL" >/dev/null 2>&1 && return 0
+    omarchy-launch-or-focus-webapp "Mo Reader" "$URL" --window-size=1000,800 >/dev/null 2>&1 && return 0
   fi
   if command -v omarchy-launch-webapp >/dev/null 2>&1; then
-    omarchy-launch-webapp "$URL" >/dev/null 2>&1 && return 0
+    omarchy-launch-webapp "$URL" --window-size=1000,800 >/dev/null 2>&1 && return 0
   fi
   if command -v omarchy-launch-browser >/dev/null 2>&1; then
     omarchy-launch-browser "$URL" >/dev/null 2>&1 && return 0

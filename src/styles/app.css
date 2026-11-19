@@ -1375,6 +1375,23 @@ button.import-button { color: inherit; }
   .library-panel { width: 460px; }
 }
 
+/* Escritorio: la app se comporta como una tarjeta de tamaño fijo, centrada.
+   Excluye móviles y tablets táctiles (`pointer: fine`), por lo que Android
+   conserva exactamente el layout actual. Al encoger la ventana por debajo de
+   900 px se recupera el comportamiento fluido y el layout móvil. */
+@media (min-width: 900px) and (pointer: fine) {
+  :root { --app-height: min(100dvh - 48px, 780px); }
+  #root { display: grid; place-items: center; }
+  .app-shell {
+    height: var(--app-height);
+    border: 1px solid color-mix(in srgb, var(--mo-border) 70%, transparent);
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+  }
+  .reading-workspace { height: calc(var(--app-height) - 112px); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 1ms !important; }
   .reuse-status-dot { animation: none; }
