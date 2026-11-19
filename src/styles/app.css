@@ -1390,6 +1390,9 @@ button.import-button { color: inherit; }
     box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
   }
   .reading-workspace { height: calc(var(--app-height) - 112px); }
+  /* En la tarjeta el área del karaoke es más corta: 32vh de relleno dejaría
+     una pantalla en blanco al inicio. Se reduce para que el texto se vea ya. */
+  .transcript { padding-block: clamp(36px, 9vh, 96px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
