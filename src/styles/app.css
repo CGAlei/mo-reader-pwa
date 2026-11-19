@@ -15,8 +15,8 @@
   /* Subtítulos: tono propio derivado del acento para distinguirlos del karaoke. */
   --subtitle-color: color-mix(in srgb, var(--mo-accent) 62%, var(--mo-text));
   --subtitle-glow:
-    0 0 14px color-mix(in srgb, var(--mo-accent) 26%, transparent),
-    0 1px 2px rgba(0, 0, 0, 0.35);
+    0 0 9px color-mix(in srgb, var(--mo-accent) 18%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.45);
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: var(--mo-text);
   background: var(--mo-bg);
@@ -51,6 +51,10 @@
 :root[data-theme='basalt-mint-dark'] { --mo-bg: #090b0e; --mo-panel: #14191e; --mo-accent: #b2efd7; --mo-accent-hover: #d2ffea; --mo-text: #f3f7f8; --mo-bright: #fff3ad; --mo-muted: #c1ccd1; }
 :root[data-theme='autumn-dark'] { --mo-bg: #0b0b0e; --mo-panel: #171116; --mo-accent: #ed6861; --mo-accent-hover: #ff9980; --mo-text: #fff1e8; --mo-bright: #ffd574; --mo-muted: #d1b0aa; }
 :root[data-theme='amber-dark'] { --mo-bg: #0d0705; --mo-panel: #1a0d08; --mo-accent: #ff7b2d; --mo-accent-hover: #ffb064; --mo-text: #fff5ed; --mo-bright: #ffd7a2; --mo-muted: #dcb497; }
+
+/* Acentos cálidos saturados: acercamos el subtítulo al color del texto para
+   ganar legibilidad sin perder la familia cromática del tema. */
+:root[data-theme='amber'], :root[data-theme='autumn'] { --subtitle-color: color-mix(in srgb, var(--mo-accent) 45%, var(--mo-text)); }
 
 :root[data-effects='reduced'] .reader-hud,
 :root[data-effects='reduced'] .subtitle-panel,
@@ -1052,11 +1056,12 @@ button.import-button { color: inherit; }
   color: var(--subtitle-color);
   text-shadow: var(--subtitle-glow);
   font-size: clamp(16px, 4vw, 22px);
+  font-weight: 500;
   line-height: 1.35;
   text-align: center;
   backdrop-filter: blur(12px);
 }
-.subtitle-panel button { display: block; margin: 8px auto 0; min-height: 34px; padding: 0 13px; border: 1px solid var(--mo-accent); border-radius: 10px; background: color-mix(in srgb, var(--mo-accent) 12%, transparent); color: var(--mo-accent); font-size: 12px; font-weight: 700; cursor: pointer; }
+.subtitle-panel button { display: block; margin: 8px auto 0; min-height: 34px; padding: 0 13px; border: 1px solid var(--mo-accent); border-radius: 10px; background: color-mix(in srgb, var(--mo-accent) 12%, transparent); color: var(--mo-accent); font-size: 12px; font-weight: 700; cursor: pointer; text-shadow: none; }
 .subtitle-panel button:disabled { opacity: .65; cursor: default; }
 
 .subtitle-slot {
