@@ -1,7 +1,7 @@
 const DATABASE_NAME = 'mo-reader-pwa';
 // Bump this whenever a new object store is added so existing installations
 // receive the store during IndexedDB's upgrade transaction.
-const DATABASE_VERSION = 14;
+const DATABASE_VERSION = 15;
 
 export const DATABASE_STORES = {
   handles: 'handles',
@@ -18,6 +18,7 @@ export const DATABASE_STORES = {
   contextualActivity: 'contextual-activity',
   generatedSessionDrafts: 'generated-session-drafts',
   sessionTranslationJobs: 'session-translation-jobs',
+  sessionTranslations: 'session-translations',
   collocations: 'collocations',
   collocationAudio: 'collocation-audio',
   collocationActivity: 'collocation-activity',

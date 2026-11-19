@@ -58,7 +58,8 @@ import { deleteWordPermanently, getAllWordRecords, migrateWordRecords, recordWor
 import { getAllSrsCards, loadSrsSettings, reviewSrsCard, saveSrsSettings, setWordReviewActive } from '../services/srs';
 import { loadStoredBackupDictionary } from '../services/dictionary-backup';
 import { clearGeneratedSessionDraft, loadGeneratedSessionDraft, saveAndVerifyGeneratedSessionDraft, saveGeneratedSessionDraft } from '../services/generated-session-drafts';
-import { clearSessionTranslationJob, getSessionTranslationJobProgress, translateSessionSegments } from '../services/session-translation';
+import { clearSessionTranslationJob, getSessionTranslationJobProgress, translateSessionSegments, type SessionTranslationResult } from '../services/session-translation';
+import { loadSessionTranslation, saveSessionTranslation } from '../services/session-translations-storage';
 import { validateUploadedSessionAudio } from '../services/audio-validation';
 import bundledLexiconText from '../assets/lexicon-core.v1.jsonl?raw';
 
@@ -122,15 +123,32 @@ function backupReminderNeeded(status: BackupStatus): boolean {
   return Date.now() - Date.parse(status.lastBackupAt) > BACKUP_REMINDER_DAYS * 86_400_000;
 }
 
-function downloadEmergencyAudio(audio: Blob, requestedName: string): void {
-  const url = URL.createObjectURL(audio);
+function downloadBlobFile(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${safeSessionName(requestedName, 'sesion')}-recuperacion.mp3`;
+  link.download = fileName;
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  // 60 s: en enlaces lentos o móviles, revocar demasiado pronto trunca la descarga.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function downloadEmergencyAudio(audio: Blob, requestedName: string): void {
+  downloadBlobFile(audio, `${safeSessionName(requestedName, 'sesion')}-recuperacion.mp3`);
+}
+
+// Brave y otros navegadores sin File System Access no pueden escribir en
+// carpetas: en ese caso guardamos en IndexedDB y ofrecemos descargar el archivo.
+function isFolderWritable(): boolean {
+  return supportsDirectoryPicker();
+}
+
+function missingFolderMessage(): string {
+  return isFolderWritable()
+    ? 'Selecciona primero la carpeta de sesiones.'
+    : 'Este navegador no permite escribir en carpetas. Para guardar sesiones o traducciones en el disco usa Chromium.';
 }
 
 function uniqueSessionName(desired: string, topic: string, collection: typeof IMPORTED_COLLECTION | typeof DERIVED_COLLECTION, existing: ReaderSession[]): string {
@@ -211,6 +229,7 @@ export function App() {
   const [loading, setLoading] = useState('');
   const [error, setError] = useState('');
   const [translationStatus, setTranslationStatus] = useState('');
+  const [translationNotice, setTranslationNotice] = useState<{ kind: 'info' | 'translation'; message: string; action?: { label: string; run: () => void } } | null>(null);
   const [wordTtsPreference, setWordTtsPreference] = useState<WordTtsPreference>(() => {
     const stored = localStorage.getItem(WORD_TTS_PREFERENCE_KEY);
     return stored === 'azure-speech' || stored === 'elevenlabs' ? stored : 'auto';
@@ -459,6 +478,15 @@ export function App() {
   useEffect(() => {
     if (!aiSettingsOpen) setBackupStatus(getBackupStatus());
   }, [aiSettingsOpen]);
+
+  useEffect(() => {
+    if (isFolderWritable()) return;
+    console.info('[Mo Reader] Este navegador no expone la File System Access API: las escrituras en carpetas se sustituyen por guardado local y descarga.');
+    setTranslationNotice((current) => current ?? {
+      kind: 'info',
+      message: 'Este navegador no permite escribir en carpetas. Las traducciones se guardarán en el dispositivo y podrás descargarlas. Para escribir directamente usa Chromium.',
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1215,7 +1243,7 @@ export function App() {
 
   async function generateDerivedSession(prompt: string, requestedName: string, onProgress?: (message: string) => void): Promise<void> {
     const directory = storedDirectoryRef.current;
-    if (!directory) throw new Error('Selecciona primero la carpeta de sesiones.');
+    if (!directory) throw new Error(missingFolderMessage());
     if (!await ensureDirectoryPermission(directory, true, 'readwrite')) throw new Error('Concede permiso de escritura para guardar la nueva sesión.');
     if (!aiSecrets.elevenLabsApiKey.trim() || !aiSettings.elevenLabsVoiceId.trim()) throw new Error('Configura primero ElevenLabs y elige una voz.');
     const report = (message: string) => { setLoading(message); onProgress?.(message); console.info('[Mo Reader] Sesión derivada: ' + message); };
@@ -1313,7 +1341,7 @@ export function App() {
 
   async function createSessionFromUploadedAudio(audio: File, text: string, requestedName: string, onProgress: (message: string) => void): Promise<void> {
     const directory = storedDirectoryRef.current;
-    if (!directory) throw new Error('Selecciona primero la carpeta de sesiones.');
+    if (!directory) throw new Error(missingFolderMessage());
     if (!await ensureDirectoryPermission(directory, true, 'readwrite')) throw new Error('Concede permiso de escritura para guardar la nueva sesión.');
     if (!aiSecrets.elevenLabsApiKey.trim()) throw new Error('Configura primero la API key de ElevenLabs.');
     const collection = IMPORTED_COLLECTION;
@@ -1409,39 +1437,110 @@ export function App() {
   }
 
   async function generateActiveSessionTranslation() {
-    const directory = storedDirectoryRef.current;
-    if (!directory || !activeSession || !parsed?.segments.length || translationAbortRef.current) return;
     const session = activeSession;
+    if (!session || !parsed) return;
+
+    if (translationAbortRef.current && !translationAbortRef.current.signal.aborted) {
+      console.warn('[Mo Reader] Ya hay una traducción en curso.');
+      setTranslationNotice({ kind: 'translation', message: 'Ya hay una traducción en curso. Espera o pulsa Pausar.' });
+      return;
+    }
+    // Autocuración: un intento anterior abortado no debe bloquear el botón.
+    translationAbortRef.current = null;
+
+    const requestedDirectory = storedDirectoryRef.current;
     const controller = new AbortController();
-    translationAbortRef.current = controller;
-    if (!await ensureDirectoryPermission(directory, true, 'readwrite')) { setError('Concede permiso de escritura para guardar la traducción.'); return; }
-    setTranslationStatus('Generando traducción…');
-    setTranslationResumeProgress(null);
     setError('');
+    setTranslationNotice(null);
+    setTranslationResumeProgress(null);
+    setTranslationStatus('Preparando traducción…');
+
+    let writableDirectory: FileSystemDirectoryHandleLike | null = null;
     try {
+      if (!aiSecrets.openRouterApiKey.trim()) throw new Error('Configura la API key de OpenRouter en IA y voz.');
+
+      if (requestedDirectory) {
+        try {
+          writableDirectory = await ensureDirectoryPermission(requestedDirectory, true, 'readwrite') ? requestedDirectory : null;
+          if (!writableDirectory) console.warn('[Mo Reader] Permiso de escritura denegado; la traducción se guardará en el dispositivo.');
+        } catch (reason) {
+          console.warn('[Mo Reader] No se pudo pedir permiso de escritura; se guardará en el dispositivo.', reason);
+          writableDirectory = null;
+        }
+      }
+
+      translationAbortRef.current = controller;
+      setTranslationStatus('Generando traducción…');
+
       const timedSegments = buildTimedSubtitleSegments(parsed.words);
-      if (!timedSegments.length) throw new Error('No se pudieron construir segmentos temporizados para esta sesión.');
-      const result = await translateSessionSegments(timedSegments, aiSettings, aiSecrets.openRouterApiKey, (done, total) => setTranslationStatus(`Traduciendo ${done} de ${total} segmentos…`), session.id, controller.signal);
-      const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
-      await writeSessionTranslation(directory, session.folderPath, session.name, blob);
-      await clearSessionTranslationJob(session.id);
+      if (!timedSegments.length) throw new Error('La sesión no tiene palabras con tiempos para traducir.');
+      const result = await translateSessionSegments(
+        timedSegments,
+        aiSettings,
+        aiSecrets.openRouterApiKey,
+        (done, total) => setTranslationStatus(`Traduciendo ${done} de ${total} segmentos…`),
+        session.id,
+        controller.signal,
+      );
+
+      await saveSessionTranslation(session.id, result);
+      await clearSessionTranslationJob(session.id).catch((reason) => console.warn('[Mo Reader] No se pudo limpiar el trabajo de traducción.', reason));
       setTranslationResumeProgress(null);
-      const references = await collectDirectoryFileHandles(directory);
-      await persistLibraryReferences(directory, references);
-      const restored = await indexPaths(directory, references.map((entry) => entry.path));
-      const created = restored.find((candidate) => candidate.id === session.id);
-      setSessions(restored);
-      parsedSessionCacheRef.current.delete(session.id);
-      translationAbortRef.current = null;
-      if (created) await loadSession(created, false);
-      setTranslationStatus('');
+
+      const download = () => downloadBlobFile(
+        new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }),
+        `${safeSessionName(session.name, 'sesion')}.es.json`,
+      );
+
+      if (writableDirectory) {
+        const targetDirectory = writableDirectory;
+        try {
+          await writeSessionTranslation(targetDirectory, session.folderPath, session.name, new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
+          parsedSessionCacheRef.current.delete(session.id);
+          const references = await collectDirectoryFileHandles(targetDirectory);
+          await persistLibraryReferences(targetDirectory, references);
+          const restored = await indexPaths(targetDirectory, references.map((entry) => entry.path));
+          const created = restored.find((candidate) => candidate.id === session.id);
+          setSessions(restored);
+          if (created) await loadSession(created, false);
+          setTranslationNotice({ kind: 'translation', message: 'Traducción guardada en la carpeta de la sesión.', action: { label: 'Descargar copia', run: download } });
+        } catch (reason) {
+          console.warn('[Mo Reader] No se pudo escribir el .es.json en la carpeta; queda guardada en el dispositivo.', reason);
+          applyLocalTranslation(session, result);
+          setTranslationNotice({
+            kind: 'translation',
+            message: 'No se pudo escribir en la carpeta; la traducción quedó guardada en este dispositivo.',
+            action: { label: 'Descargar .es.json', run: download },
+          });
+        }
+      } else {
+        applyLocalTranslation(session, result);
+        setTranslationNotice({
+          kind: 'translation',
+          message: isFolderWritable() ? 'Traducción guardada en este dispositivo.' : 'Este navegador no puede escribir en carpetas: la traducción quedó guardada en el dispositivo.',
+          action: { label: 'Descargar .es.json', run: download },
+        });
+      }
     } catch (reason) {
-      setTranslationStatus('');
-      if (reason instanceof DOMException && reason.name === 'AbortError') setTranslationResumeProgress(await getSessionTranslationJobProgress(session.id));
-      else setError(reason instanceof Error ? reason.message : 'No se pudo generar la traducción.');
+      if (reason instanceof DOMException && reason.name === 'AbortError') {
+        setTranslationResumeProgress(await getSessionTranslationJobProgress(session.id).catch(() => null));
+      } else {
+        console.error('[Mo Reader] La traducción falló.', reason);
+        setError(reason instanceof Error ? reason.message : 'No se pudo generar la traducción.');
+      }
     } finally {
       if (translationAbortRef.current === controller) translationAbortRef.current = null;
+      setTranslationStatus('');
     }
+  }
+
+  function applyLocalTranslation(session: ReaderSession, result: SessionTranslationResult): void {
+    const current = parsedSessionCacheRef.current.get(session.id) ?? parsed;
+    if (!current) return;
+    const base = current.segments.length ? current.segments : buildTimedSubtitleSegments(current.words);
+    const merged: ParsedSession = { ...current, segments: mergeTranslations(base, result) };
+    parsedSessionCacheRef.current.set(session.id, merged);
+    if (activeSession?.id === session.id) setParsed(merged);
   }
 
   async function materializeSessionFiles(session: ReaderSession) {
@@ -1487,6 +1586,7 @@ export function App() {
     setLoading('Cargando sesión…');
     setTranslationStatus('');
     setTranslationResumeProgress(null);
+    setTranslationNotice((current) => current?.kind === 'info' ? current : null);
     setError('');
     void getSessionTranslationJobProgress(session.id).then((progress) => {
       if (requestId === sessionLoadRequestRef.current) setTranslationResumeProgress(progress);
@@ -1511,6 +1611,15 @@ export function App() {
             segments = mergeTranslations(base.segments, await readJson(translation.file, 'la traducción'));
           } catch {
             warnings = [...warnings, 'No se pudo leer la traducción; la sesión continúa sin subtítulos traducidos.'];
+          }
+        } else {
+          // Navegadores sin File System Access (p. ej. Brave) no pueden leer el
+          // .es.json del disco: usamos la traducción guardada en el dispositivo.
+          try {
+            const stored = await loadSessionTranslation(session.id);
+            if (stored) segments = mergeTranslations(base.segments, stored);
+          } catch (reason) {
+            console.warn('[Mo Reader] No se pudo leer la traducción guardada en el dispositivo.', reason);
           }
         }
         if (requestId !== sessionLoadRequestRef.current) return;
@@ -2182,6 +2291,7 @@ export function App() {
       {loading && <div className="message">{loading}</div>}
       {error && <div className="message error">{error}</div>}
       {needsLibraryPermission && <div className="message reconnect-message"><span>Chrome necesita permiso para volver a abrir tu biblioteca.</span><button onClick={() => void reconnectDirectory()}>Reconectar</button></div>}
+      {translationNotice && <div className="update-banner" role="status"><span>{translationNotice.message}</span><div style={{ display: 'flex', gap: 8 }}>{translationNotice.action && <button onClick={translationNotice.action.run}>{translationNotice.action.label}</button>}<button className="update-banner-dismiss" onClick={() => setTranslationNotice(null)} aria-label="Descartar aviso">×</button></div></div>}
       {updateRegistration && <div className="update-banner" role="status"><span>Nueva versión disponible.</span><button onClick={() => void applyUpdate()}>Actualizar ahora</button></div>}
       {showBackupReminder && <div className="backup-reminder" role="status"><span>Tienes cambios sin respaldar. El audio TTS cuesta créditos; guarda un backup.</span><button onClick={() => { setBackupReminderDismissed(true); openAiSettings(); }}>Hacer backup</button><button className="backup-reminder-dismiss" onClick={() => setBackupReminderDismissed(true)} aria-label="Descartar aviso">×</button></div>}
 
