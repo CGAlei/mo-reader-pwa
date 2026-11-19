@@ -18,6 +18,8 @@ export interface ReaderPreferences {
   theme: string;
   effects: string;
   controlsMode: 'expanded' | 'compact' | 'hidden';
+  /** Id de la paleta de subtítulos (`white`, `fuchsia`, …, `auto`). */
+  subtitleColor: string;
 }
 
 const PROGRESS_KEY = 'mo-reader-pwa:progress:v1';

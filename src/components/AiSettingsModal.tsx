@@ -10,12 +10,15 @@ import type { DictionaryIndex } from '../domain/models';
 import { TEXT_MODELS } from '../domain/text-models';
 import { getElevenLabsSubscription, listElevenLabsVoices, type ElevenLabsSubscription, type ElevenLabsVoice } from '../services/elevenlabs';
 import { diagnoseJieba, type JiebaDiagnostic } from '../domain/chinese-segmentation';
+import { SUBTITLE_COLORS, contrastRatio, isLowContrast, panelColorFromTheme, subtitleColorHex } from '../domain/subtitle-colors';
 
 interface AiSettingsModalProps {
   initialSettings: AiSettings;
   initialSecrets: AiSecrets;
   initialSessionListeningPreview: boolean;
   dictionary: DictionaryIndex;
+  subtitleColor: string;
+  onSubtitleColorChange(color: string): void;
   onClose(): void;
   onSave(settings: AiSettings, secrets: AiSecrets, sessionListeningPreview: boolean): Promise<void>;
   onDataRestored(): void;
@@ -29,7 +32,7 @@ const AZURE_VOICES: AzureVoice[] = [
   { shortName: 'zh-CN-YunyangNeural', displayName: 'Yunyang', gender: 'Male', styles: [] },
 ];
 
-export function AiSettingsModal({ initialSettings, initialSecrets, initialSessionListeningPreview, dictionary, onClose, onSave, onDataRestored }: AiSettingsModalProps) {
+export function AiSettingsModal({ initialSettings, initialSecrets, initialSessionListeningPreview, dictionary, subtitleColor, onSubtitleColorChange, onClose, onSave, onDataRestored }: AiSettingsModalProps) {
   const backupInputRef = useRef<HTMLInputElement>(null);
   const verifyInputRef = useRef<HTMLInputElement>(null);
   const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
@@ -381,6 +384,44 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
             <div className="settings-group-heading"><strong>Lectura</strong><span>Preparación de sesión</span></div>
             <label>Escucha previa por sesión<select value={sessionListeningPreview ? 'enabled' : 'disabled'} onChange={(event) => setSessionListeningPreview(event.currentTarget.value === 'enabled')}><option value="disabled">Desactivada · abrir karaoke</option><option value="enabled">Activada · escuchar mis palabras</option></select></label>
             <p>Al elegir una sesión, reproduce primero las palabras que aparecen en ese texto, están activas en Mis palabras y tienen audio. Si no encuentra ninguna, abre directamente el karaoke.</p>
+          </section>
+
+          <section className="settings-group compact-group subtitle-colors">
+            <div className="settings-group-heading"><strong>Subtítulos</strong><span>Color del texto</span></div>
+            {(() => {
+              const panelBackground = panelColorFromTheme(getComputedStyle(document.documentElement).getPropertyValue('--mo-panel').trim() || '#1c201e');
+              const selectedHex = subtitleColorHex(subtitleColor);
+              return (
+                <>
+                  <div className="subtitle-swatches" role="radiogroup" aria-label="Color de los subtítulos">
+                    {SUBTITLE_COLORS.map((option) => {
+                      const ratio = option.hex ? contrastRatio(option.hex, panelBackground) : null;
+                      const selected = subtitleColor === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          className={`subtitle-swatch${selected ? ' active' : ''}${isLowContrast(ratio) ? ' low' : ''}`}
+                          onClick={() => onSubtitleColorChange(option.id)}
+                          title={ratio ? `${option.label} · contraste ${ratio.toFixed(1)}:1` : `${option.label} · según el tema activo`}
+                        >
+                          <i className={option.hex ? '' : 'auto'} style={option.hex ? { background: option.hex } : undefined} aria-hidden="true" />
+                          <span>{option.label}</span>
+                          <small>{ratio ? `${ratio.toFixed(1)}:1` : 'tema'}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="subtitle-preview" style={{ color: selectedHex ?? 'var(--mo-accent)' }}>这就是例子 · Este es un ejemplo de subtítulo.</p>
+                  {subtitleColor !== 'auto' && isLowContrast(selectedHex ? contrastRatio(selectedHex, panelBackground) : null) && (
+                    <p className="subtitle-contrast-warning" role="status">Contraste bajo sobre este tema (menos de 4.5:1). Se leerá peor en móvil.</p>
+                  )}
+                  <p>Se aplica solo al texto de los subtítulos. El resaltado del karaoke no cambia.</p>
+                </>
+              );
+            })()}
           </section>
 
           <section className="settings-group compact-group jieba-diagnostic">

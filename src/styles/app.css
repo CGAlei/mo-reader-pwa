@@ -12,10 +12,10 @@
   --mo-surface-dim: color-mix(in srgb, var(--mo-accent) 12%, var(--mo-bg));
   --mo-border: color-mix(in srgb, var(--mo-muted) 15%, var(--mo-bg));
   --word-tutor: #b9a7e8;
-  /* Subtítulos: tono propio derivado del acento para distinguirlos del karaoke. */
-  --subtitle-color: color-mix(in srgb, var(--mo-accent) 62%, var(--mo-text));
+  /* Subtítulos: blanco por defecto; la paleta se elige en Ajustes → Subtítulos. */
+  --subtitle-color: #ffffff;
   --subtitle-glow:
-    0 0 9px color-mix(in srgb, var(--mo-accent) 18%, transparent),
+    0 0 9px color-mix(in srgb, var(--subtitle-color) 22%, transparent),
     0 1px 2px rgba(0, 0, 0, 0.45);
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: var(--mo-text);
@@ -52,9 +52,18 @@
 :root[data-theme='autumn-dark'] { --mo-bg: #0b0b0e; --mo-panel: #171116; --mo-accent: #ed6861; --mo-accent-hover: #ff9980; --mo-text: #fff1e8; --mo-bright: #ffd574; --mo-muted: #d1b0aa; }
 :root[data-theme='amber-dark'] { --mo-bg: #0d0705; --mo-panel: #1a0d08; --mo-accent: #ff7b2d; --mo-accent-hover: #ffb064; --mo-text: #fff5ed; --mo-bright: #ffd7a2; --mo-muted: #dcb497; }
 
-/* Acentos cálidos saturados: acercamos el subtítulo al color del texto para
-   ganar legibilidad sin perder la familia cromática del tema. */
-:root[data-theme='amber'], :root[data-theme='autumn'] { --subtitle-color: color-mix(in srgb, var(--mo-accent) 45%, var(--mo-text)); }
+/* Paleta de subtítulos (Ajustes → Subtítulos). El valor por defecto es blanco. */
+:root[data-subtitle='fuchsia'] { --subtitle-color: #e879f9; }
+:root[data-subtitle='amber'] { --subtitle-color: #fbbf24; }
+:root[data-subtitle='mint'] { --subtitle-color: #6ee7b7; }
+:root[data-subtitle='cyan'] { --subtitle-color: #67e8f9; }
+:root[data-subtitle='coral'] { --subtitle-color: #fb7185; }
+:root[data-subtitle='lavender'] { --subtitle-color: #c4b5fd; }
+:root[data-subtitle='lime'] { --subtitle-color: #a3e635; }
+:root[data-subtitle='auto'] { --subtitle-color: color-mix(in srgb, var(--mo-accent) 62%, var(--mo-text)); }
+
+/* Con acentos cálidos muy saturados, el modo automático se acerca al texto. */
+:root[data-subtitle='auto'][data-theme='amber'], :root[data-subtitle='auto'][data-theme='autumn'] { --subtitle-color: color-mix(in srgb, var(--mo-accent) 45%, var(--mo-text)); }
 
 :root[data-effects='reduced'] .reader-hud,
 :root[data-effects='reduced'] .subtitle-panel,
@@ -876,6 +885,16 @@ button.import-button { color: inherit; }
 .setting-value { color: var(--mo-text); text-align: right; }
 .compact-group { grid-template-columns: 1fr; }
 .compact-group p { margin: 0; color: var(--mo-muted); font-size: 12px; line-height: 1.4; }
+.subtitle-swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.subtitle-swatch { display: grid; justify-items: center; gap: 4px; min-height: 66px; padding: 8px 6px; border: 1px solid var(--mo-border); border-radius: 12px; background: var(--mo-bg); color: var(--mo-text); font-size: 11px; cursor: pointer; }
+.subtitle-swatch i { width: 22px; height: 22px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px; }
+.subtitle-swatch i.auto { background: linear-gradient(135deg, var(--mo-accent), var(--mo-bright)); }
+.subtitle-swatch small { color: var(--mo-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.subtitle-swatch.active { border-color: var(--mo-accent); box-shadow: inset 0 0 0 1px var(--mo-accent); }
+.subtitle-swatch.low small { color: #ffb4a8; }
+.subtitle-preview { margin: 0; padding: 10px 12px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; background: color-mix(in srgb, var(--mo-panel) 94%, black); font-size: 15px; font-weight: 500; text-align: center; text-shadow: 0 0 9px color-mix(in srgb, currentColor 22%, transparent), 0 1px 2px rgba(0, 0, 0, 0.45); }
+.subtitle-contrast-warning { margin: 0; color: #ffb4a8; font-size: 12px; }
+@media (max-width: 420px) { .subtitle-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .jieba-diagnostic .connection-test { justify-self: start; }
 .jieba-result { display: grid; gap: 4px; padding: 11px 13px; border: 1px solid var(--mo-border); border-radius: 11px; font-size: 12px; line-height: 1.4; }
 .jieba-result span { overflow-wrap: anywhere; color: var(--mo-muted); }

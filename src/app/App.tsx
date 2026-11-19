@@ -26,6 +26,7 @@ import { buildHudTimeline, findHudEntry, firstMeanings, type HudTimelineEntry } 
 import { scanLibraryFiles } from '../domain/library-scanner';
 import { DERIVED_COLLECTION, generatedSessionDirectory, getSessionLibraryLocation, IMPORTED_COLLECTION, INBOX_TOPIC, rootContainsTopicLibraries, sessionMatchesDestination, unclassifiedImportDirectory } from '../domain/library-organization';
 import { buildTimedSubtitleSegments, mergeTranslations, parseSessionJson } from '../domain/session-parser';
+import { DEFAULT_SUBTITLE_COLOR, normalizeSubtitleColor } from '../domain/subtitle-colors';
 import { anchoredScrollTop, centeredScrollTop, findActiveIndex } from '../domain/timeline';
 import { nextSmoothScrollPosition } from '../domain/scroll-motion';
 import { exceedsPressMovement, LONG_PRESS_DELAY_MS } from '../domain/press-gesture';
@@ -64,7 +65,7 @@ import { validateUploadedSessionAudio } from '../services/audio-validation';
 import bundledLexiconText from '../assets/lexicon-core.v1.jsonl?raw';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-const DEFAULT_PREFERENCES = { speed: 1, volume: 1, fontSize: 34, fontFamily: 'Taipei', showSubtitles: true, showSavedWords: false, sessionListeningPreview: false, theme: 'sage-mist', effects: 'full', controlsMode: 'compact' as const };
+const DEFAULT_PREFERENCES = { speed: 1, volume: 1, fontSize: 34, fontFamily: 'Taipei', showSubtitles: true, showSavedWords: false, sessionListeningPreview: false, theme: 'sage-mist', effects: 'full', controlsMode: 'compact' as const, subtitleColor: DEFAULT_SUBTITLE_COLOR };
 const KARAOKE_SAMPLE_INTERVAL_MS = 32;
 const TAP_DELAY_MS = 260;
 const INITIAL_WORD_COUNT = 800;
@@ -248,6 +249,7 @@ export function App() {
   const [fontSize, setFontSize] = useState(initialPreferences.fontSize);
   const [fontFamily, setFontFamily] = useState(initialPreferences.fontFamily);
   const [theme, setTheme] = useState(initialPreferences.theme);
+  const [subtitleColor, setSubtitleColor] = useState(() => normalizeSubtitleColor(initialPreferences.subtitleColor));
   const [effects, setEffects] = useState(initialPreferences.effects);
   const [controlsMode, setControlsMode] = useState(initialPreferences.controlsMode);
   const [sleepMinutes, setSleepMinutes] = useState(0);
@@ -459,10 +461,11 @@ export function App() {
   }, [activeSession]);
 
   useEffect(() => {
-    savePreferences({ speed, volume, fontSize, fontFamily, showSubtitles, showSavedWords, sessionListeningPreview, theme, effects, controlsMode });
+    savePreferences({ speed, volume, fontSize, fontFamily, showSubtitles, showSavedWords, sessionListeningPreview, theme, effects, controlsMode, subtitleColor });
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.effects = effects;
-  }, [controlsMode, effects, fontFamily, fontSize, sessionListeningPreview, showSavedWords, showSubtitles, speed, theme, volume]);
+    document.documentElement.dataset.subtitle = subtitleColor;
+  }, [controlsMode, effects, fontFamily, fontSize, sessionListeningPreview, showSavedWords, showSubtitles, speed, theme, volume, subtitleColor]);
 
   useEffect(() => {
     const refresh = () => setBackupStatus(getBackupStatus());
@@ -1929,7 +1932,9 @@ export function App() {
     void refreshWordRecords();
     void refreshSrsCards();
     void refreshTutorArtifacts();
-    setSessionListeningPreview(loadPreferences(DEFAULT_PREFERENCES).sessionListeningPreview);
+    const restoredPreferences = loadPreferences(DEFAULT_PREFERENCES);
+    setSessionListeningPreview(restoredPreferences.sessionListeningPreview);
+    setSubtitleColor(normalizeSubtitleColor(restoredPreferences.subtitleColor));
     void loadStoredBackupDictionary().then(setRestoredDictionary).catch((reason: unknown) => console.warn('[Mo Reader] No se pudo refrescar el diccionario restaurado.', reason));
   }, [refreshSrsCards, refreshTutorArtifacts, refreshWordRecords, wordModalEntry]);
 
@@ -2430,7 +2435,7 @@ export function App() {
       {textReviewRequest && <GeneratedTextReviewModal text={textReviewRequest.text} model={textReviewRequest.model} onCancel={closeGeneratedTextReview} onAccept={acceptGeneratedTextReview} />}
       {uploadedAudioOpen && <UploadedAudioSessionModal onClose={() => setUploadedAudioOpen(false)} onCreate={createSessionFromUploadedAudio} />}
       {contextualExplanationOpen && savedContextualExplanation ? <ContextualExplanationModal fragment={savedContextualExplanation.fragment} words={[]} canGenerate={false} canSynthesizeAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerate={async () => savedContextualExplanation} onLoadSaved={async () => savedContextualExplanation} onLoadAudio={loadSavedContextualAudio} onGenerateAudio={generateSavedContextualAudio} onAudioPlayed={recordContextualAudioPlayed} initialResult={savedContextualExplanation} readOnly onOpenSettings={openAiSettings} onClose={() => { setContextualExplanationOpen(false); setSavedContextualExplanation(null); }} /> : contextualExplanationOpen && excerptSelectionText && <ContextualExplanationModal fragment={excerptSelectionText} words={excerptSelectionWords} modelLabel={getTextModel(aiSettings.openRouterContextModel)?.label ?? aiSettings.openRouterContextModel} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerate={explainExcerptSelection} onLoadSaved={loadSavedExcerptExplanation} onLoadAudio={loadSavedContextualAudio} onGenerateAudio={generateSavedContextualAudio} onAudioPlayed={recordContextualAudioPlayed} onOpenSettings={() => { setContextualExplanationOpen(false); openAiSettings(); }} onClose={() => setContextualExplanationOpen(false)} />}
-      {aiSettingsOpen && <AiSettingsModal initialSettings={aiSettings} initialSecrets={aiSecrets} initialSessionListeningPreview={sessionListeningPreview} dictionary={effectiveDictionary} onClose={() => setAiSettingsOpen(false)} onSave={saveAiConfiguration} onDataRestored={refreshRestoredWordInsight} />}
+      {aiSettingsOpen && <AiSettingsModal initialSettings={aiSettings} initialSecrets={aiSecrets} initialSessionListeningPreview={sessionListeningPreview} dictionary={effectiveDictionary} subtitleColor={subtitleColor} onSubtitleColorChange={setSubtitleColor} onClose={() => setAiSettingsOpen(false)} onSave={saveAiConfiguration} onDataRestored={refreshRestoredWordInsight} />}
       </Suspense>
     </main>
   );
