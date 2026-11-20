@@ -11,6 +11,7 @@ import { TEXT_MODELS } from '../domain/text-models';
 import { getElevenLabsSubscription, listElevenLabsVoices, type ElevenLabsSubscription, type ElevenLabsVoice } from '../services/elevenlabs';
 import { diagnoseJieba, type JiebaDiagnostic } from '../domain/chinese-segmentation';
 import { SUBTITLE_COLORS, contrastRatio, isLowContrast, panelColorFromTheme, subtitleColorHex } from '../domain/subtitle-colors';
+import { AUTO_SUBTITLE_FONT_SIZE, DEFAULT_SUBTITLE_FONT_SIZE, MAX_SUBTITLE_FONT_SIZE, MIN_SUBTITLE_FONT_SIZE, normalizeSubtitleFontSize } from '../domain/subtitle-typography';
 
 interface AiSettingsModalProps {
   initialSettings: AiSettings;
@@ -19,6 +20,8 @@ interface AiSettingsModalProps {
   dictionary: DictionaryIndex;
   subtitleColor: string;
   onSubtitleColorChange(color: string): void;
+  subtitleFontSize: number;
+  onSubtitleFontSizeChange(size: number): void;
   onClose(): void;
   onSave(settings: AiSettings, secrets: AiSecrets, sessionListeningPreview: boolean): Promise<void>;
   onDataRestored(): void;
@@ -32,7 +35,7 @@ const AZURE_VOICES: AzureVoice[] = [
   { shortName: 'zh-CN-YunyangNeural', displayName: 'Yunyang', gender: 'Male', styles: [] },
 ];
 
-export function AiSettingsModal({ initialSettings, initialSecrets, initialSessionListeningPreview, dictionary, subtitleColor, onSubtitleColorChange, onClose, onSave, onDataRestored }: AiSettingsModalProps) {
+export function AiSettingsModal({ initialSettings, initialSecrets, initialSessionListeningPreview, dictionary, subtitleColor, onSubtitleColorChange, subtitleFontSize, onSubtitleFontSizeChange, onClose, onSave, onDataRestored }: AiSettingsModalProps) {
   const backupInputRef = useRef<HTMLInputElement>(null);
   const verifyInputRef = useRef<HTMLInputElement>(null);
   const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
@@ -414,7 +417,27 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
                       );
                     })}
                   </div>
-                  <p className="subtitle-preview" style={{ color: selectedHex ?? 'var(--mo-accent)' }}>这就是例子 · Este es un ejemplo de subtítulo.</p>
+                  <div className="subtitle-size-row">
+                    <span>Tamaño</span>
+                    <input
+                      type="range"
+                      min={MIN_SUBTITLE_FONT_SIZE}
+                      max={MAX_SUBTITLE_FONT_SIZE}
+                      step={1}
+                      value={subtitleFontSize === AUTO_SUBTITLE_FONT_SIZE ? DEFAULT_SUBTITLE_FONT_SIZE : subtitleFontSize}
+                      disabled={subtitleFontSize === AUTO_SUBTITLE_FONT_SIZE}
+                      aria-label="Tamaño de los subtítulos en píxeles"
+                      onChange={(event) => onSubtitleFontSizeChange(normalizeSubtitleFontSize(Number(event.currentTarget.value)))}
+                    />
+                    <output>{subtitleFontSize === AUTO_SUBTITLE_FONT_SIZE ? 'Auto' : `${subtitleFontSize} px`}</output>
+                    <button
+                      type="button"
+                      className={`subtitle-auto${subtitleFontSize === AUTO_SUBTITLE_FONT_SIZE ? ' active' : ''}`}
+                      aria-pressed={subtitleFontSize === AUTO_SUBTITLE_FONT_SIZE}
+                      onClick={() => onSubtitleFontSizeChange(AUTO_SUBTITLE_FONT_SIZE)}
+                    >Auto</button>
+                  </div>
+                  <p className="subtitle-preview" style={{ color: selectedHex ?? 'var(--mo-accent)', fontSize: subtitleFontSize === AUTO_SUBTITLE_FONT_SIZE ? undefined : `${subtitleFontSize}px` }}>这就是例子 · Este es un ejemplo de subtítulo.</p>
                   {subtitleColor !== 'auto' && isLowContrast(selectedHex ? contrastRatio(selectedHex, panelBackground) : null) && (
                     <p className="subtitle-contrast-warning" role="status">Contraste bajo sobre este tema (menos de 4.5:1). Se leerá peor en móvil.</p>
                   )}

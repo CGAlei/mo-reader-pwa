@@ -20,6 +20,8 @@ export interface ReaderPreferences {
   controlsMode: 'expanded' | 'compact' | 'hidden';
   /** Id de la paleta de subtítulos (`white`, `fuchsia`, …, `auto`). */
   subtitleColor: string;
+  /** Tamaño del subtítulo en px; 0 = automático según la ventana. */
+  subtitleFontSize: number;
 }
 
 const PROGRESS_KEY = 'mo-reader-pwa:progress:v1';

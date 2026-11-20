@@ -27,6 +27,7 @@ import { scanLibraryFiles } from '../domain/library-scanner';
 import { DERIVED_COLLECTION, generatedSessionDirectory, getSessionLibraryLocation, IMPORTED_COLLECTION, INBOX_TOPIC, rootContainsTopicLibraries, sessionMatchesDestination, unclassifiedImportDirectory } from '../domain/library-organization';
 import { buildTimedSubtitleSegments, mergeTranslations, parseSessionJson } from '../domain/session-parser';
 import { DEFAULT_SUBTITLE_COLOR, normalizeSubtitleColor } from '../domain/subtitle-colors';
+import { AUTO_SUBTITLE_FONT_SIZE, normalizeSubtitleFontSize, stepSubtitleFontSize, subtitleFontCss } from '../domain/subtitle-typography';
 import { anchoredScrollTop, centeredScrollTop, findActiveIndex } from '../domain/timeline';
 import { nextSmoothScrollPosition } from '../domain/scroll-motion';
 import { exceedsPressMovement, LONG_PRESS_DELAY_MS } from '../domain/press-gesture';
@@ -65,7 +66,7 @@ import { validateUploadedSessionAudio } from '../services/audio-validation';
 import bundledLexiconText from '../assets/lexicon-core.v1.jsonl?raw';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-const DEFAULT_PREFERENCES = { speed: 1, volume: 1, fontSize: 34, fontFamily: 'Taipei', showSubtitles: true, showSavedWords: false, sessionListeningPreview: false, theme: 'sage-mist', effects: 'full', controlsMode: 'compact' as const, subtitleColor: DEFAULT_SUBTITLE_COLOR };
+const DEFAULT_PREFERENCES = { speed: 1, volume: 1, fontSize: 34, fontFamily: 'Taipei', showSubtitles: true, showSavedWords: false, sessionListeningPreview: false, theme: 'sage-mist', effects: 'full', controlsMode: 'compact' as const, subtitleColor: DEFAULT_SUBTITLE_COLOR, subtitleFontSize: AUTO_SUBTITLE_FONT_SIZE };
 const KARAOKE_SAMPLE_INTERVAL_MS = 32;
 const TAP_DELAY_MS = 260;
 const INITIAL_WORD_COUNT = 800;
@@ -195,6 +196,7 @@ export function App() {
   const activeWordIndexRef = useRef(-1);
   const activeSegmentIndexRef = useRef(-1);
   const translationAbortRef = useRef<AbortController | null>(null);
+  const subtitlePanelRef = useRef<HTMLElement | null>(null);
   const textReviewResolverRef = useRef<((text: string | null) => void) | null>(null);
   const targetHudEntryRef = useRef<HudTimelineEntry | null>(null);
   const previousActiveWordRef = useRef(-1);
@@ -250,6 +252,7 @@ export function App() {
   const [fontFamily, setFontFamily] = useState(initialPreferences.fontFamily);
   const [theme, setTheme] = useState(initialPreferences.theme);
   const [subtitleColor, setSubtitleColor] = useState(() => normalizeSubtitleColor(initialPreferences.subtitleColor));
+  const [subtitleFontSize, setSubtitleFontSize] = useState(() => normalizeSubtitleFontSize(initialPreferences.subtitleFontSize));
   const [effects, setEffects] = useState(initialPreferences.effects);
   const [controlsMode, setControlsMode] = useState(initialPreferences.controlsMode);
   const [sleepMinutes, setSleepMinutes] = useState(0);
@@ -461,11 +464,14 @@ export function App() {
   }, [activeSession]);
 
   useEffect(() => {
-    savePreferences({ speed, volume, fontSize, fontFamily, showSubtitles, showSavedWords, sessionListeningPreview, theme, effects, controlsMode, subtitleColor });
+    savePreferences({ speed, volume, fontSize, fontFamily, showSubtitles, showSavedWords, sessionListeningPreview, theme, effects, controlsMode, subtitleColor, subtitleFontSize });
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.effects = effects;
     document.documentElement.dataset.subtitle = subtitleColor;
-  }, [controlsMode, effects, fontFamily, fontSize, sessionListeningPreview, showSavedWords, showSubtitles, speed, theme, volume, subtitleColor]);
+    const subtitleCss = subtitleFontCss(subtitleFontSize);
+    if (subtitleCss) document.documentElement.style.setProperty('--subtitle-font-size', subtitleCss);
+    else document.documentElement.style.removeProperty('--subtitle-font-size');
+  }, [controlsMode, effects, fontFamily, fontSize, sessionListeningPreview, showSavedWords, showSubtitles, speed, theme, volume, subtitleColor, subtitleFontSize]);
 
   useEffect(() => {
     const refresh = () => setBackupStatus(getBackupStatus());
@@ -1935,6 +1941,7 @@ export function App() {
     const restoredPreferences = loadPreferences(DEFAULT_PREFERENCES);
     setSessionListeningPreview(restoredPreferences.sessionListeningPreview);
     setSubtitleColor(normalizeSubtitleColor(restoredPreferences.subtitleColor));
+    setSubtitleFontSize(normalizeSubtitleFontSize(restoredPreferences.subtitleFontSize));
     void loadStoredBackupDictionary().then(setRestoredDictionary).catch((reason: unknown) => console.warn('[Mo Reader] No se pudo refrescar el diccionario restaurado.', reason));
   }, [refreshSrsCards, refreshTutorArtifacts, refreshWordRecords, wordModalEntry]);
 
@@ -2057,6 +2064,14 @@ export function App() {
   const updateWordTtsPreference = useCallback((preference: WordTtsPreference) => {
     setWordTtsPreference(preference);
     localStorage.setItem(WORD_TTS_PREFERENCE_KEY, preference);
+  }, []);
+
+  // A−/A+ en el propio panel de subtítulos. Si está en "Auto", parte del
+  // tamaño realmente medido para que el primer clic no dé un salto.
+  const adjustSubtitleFont = useCallback((delta: number) => {
+    const measured = subtitlePanelRef.current ? Number.parseFloat(getComputedStyle(subtitlePanelRef.current).fontSize) : NaN;
+    const fallback = Number.isFinite(measured) ? measured : 22;
+    setSubtitleFontSize((current) => stepSubtitleFontSize(current, delta, fallback));
   }, []);
 
   const openCollectionWord = useCallback((record: WordRecord) => {
@@ -2400,7 +2415,13 @@ export function App() {
               />
             </div>
             <div className={`subtitle-slot${showSubtitles ? '' : ' hidden'}`}>
-              <aside className="subtitle-panel" aria-live="polite">{activeSegment?.translation ?? (hasUsableTranslation ? 'Esperando reproducción…' : translationStatus ? <><button type="button" disabled>{translationStatus}</button><button type="button" onClick={() => translationAbortRef.current?.abort()}>Pausar</button></> : <button type="button" onClick={() => void generateActiveSessionTranslation()}>{translationResumeProgress ? `Continuar traducción · ${translationResumeProgress.completed}/${translationResumeProgress.total}` : 'Traducir'}</button>)}</aside>
+              <aside className="subtitle-panel" aria-live="polite" ref={subtitlePanelRef}>
+                {activeSegment?.translation ?? (hasUsableTranslation ? 'Esperando reproducción…' : translationStatus ? <><button type="button" disabled>{translationStatus}</button><button type="button" onClick={() => translationAbortRef.current?.abort()}>Pausar</button></> : <button type="button" onClick={() => void generateActiveSessionTranslation()}>{translationResumeProgress ? `Continuar traducción · ${translationResumeProgress.completed}/${translationResumeProgress.total}` : 'Traducir'}</button>)}
+                <div className="subtitle-size-controls" aria-label="Tamaño de los subtítulos">
+                  <button type="button" onClick={() => adjustSubtitleFont(-2)} aria-label="Reducir el tamaño de los subtítulos">A−</button>
+                  <button type="button" onClick={() => adjustSubtitleFont(2)} aria-label="Aumentar el tamaño de los subtítulos">A+</button>
+                </div>
+              </aside>
             </div>
           </section>
 
@@ -2435,7 +2456,7 @@ export function App() {
       {textReviewRequest && <GeneratedTextReviewModal text={textReviewRequest.text} model={textReviewRequest.model} onCancel={closeGeneratedTextReview} onAccept={acceptGeneratedTextReview} />}
       {uploadedAudioOpen && <UploadedAudioSessionModal onClose={() => setUploadedAudioOpen(false)} onCreate={createSessionFromUploadedAudio} />}
       {contextualExplanationOpen && savedContextualExplanation ? <ContextualExplanationModal fragment={savedContextualExplanation.fragment} words={[]} canGenerate={false} canSynthesizeAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerate={async () => savedContextualExplanation} onLoadSaved={async () => savedContextualExplanation} onLoadAudio={loadSavedContextualAudio} onGenerateAudio={generateSavedContextualAudio} onAudioPlayed={recordContextualAudioPlayed} initialResult={savedContextualExplanation} readOnly onOpenSettings={openAiSettings} onClose={() => { setContextualExplanationOpen(false); setSavedContextualExplanation(null); }} /> : contextualExplanationOpen && excerptSelectionText && <ContextualExplanationModal fragment={excerptSelectionText} words={excerptSelectionWords} modelLabel={getTextModel(aiSettings.openRouterContextModel)?.label ?? aiSettings.openRouterContextModel} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerate={explainExcerptSelection} onLoadSaved={loadSavedExcerptExplanation} onLoadAudio={loadSavedContextualAudio} onGenerateAudio={generateSavedContextualAudio} onAudioPlayed={recordContextualAudioPlayed} onOpenSettings={() => { setContextualExplanationOpen(false); openAiSettings(); }} onClose={() => setContextualExplanationOpen(false)} />}
-      {aiSettingsOpen && <AiSettingsModal initialSettings={aiSettings} initialSecrets={aiSecrets} initialSessionListeningPreview={sessionListeningPreview} dictionary={effectiveDictionary} subtitleColor={subtitleColor} onSubtitleColorChange={setSubtitleColor} onClose={() => setAiSettingsOpen(false)} onSave={saveAiConfiguration} onDataRestored={refreshRestoredWordInsight} />}
+      {aiSettingsOpen && <AiSettingsModal initialSettings={aiSettings} initialSecrets={aiSecrets} initialSessionListeningPreview={sessionListeningPreview} dictionary={effectiveDictionary} subtitleColor={subtitleColor} onSubtitleColorChange={setSubtitleColor} subtitleFontSize={subtitleFontSize} onSubtitleFontSizeChange={setSubtitleFontSize} onClose={() => setAiSettingsOpen(false)} onSave={saveAiConfiguration} onDataRestored={refreshRestoredWordInsight} />}
       </Suspense>
     </main>
   );

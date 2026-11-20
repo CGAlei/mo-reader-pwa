@@ -893,6 +893,11 @@ button.import-button { color: inherit; }
 .subtitle-swatch.active { border-color: var(--mo-accent); box-shadow: inset 0 0 0 1px var(--mo-accent); }
 .subtitle-swatch.low small { color: #ffb4a8; }
 .subtitle-preview { margin: 0; padding: 10px 12px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; background: color-mix(in srgb, var(--mo-panel) 94%, black); font-size: 15px; font-weight: 500; text-align: center; text-shadow: 0 0 9px color-mix(in srgb, currentColor 22%, transparent), 0 1px 2px rgba(0, 0, 0, 0.45); }
+.subtitle-size-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 8px; color: var(--mo-text); font-size: 12px; }
+.subtitle-size-row input { width: 100%; accent-color: var(--mo-accent); }
+.subtitle-size-row output { min-width: 52px; color: var(--mo-muted); font-variant-numeric: tabular-nums; text-align: right; }
+.subtitle-size-row .subtitle-auto { min-height: 32px; padding: 0 10px; border: 1px solid var(--mo-border); border-radius: 9px; background: var(--mo-bg); color: var(--mo-muted); font-size: 12px; cursor: pointer; }
+.subtitle-size-row .subtitle-auto.active { border-color: var(--mo-accent); color: var(--mo-accent); }
 .subtitle-contrast-warning { margin: 0; color: #ffb4a8; font-size: 12px; }
 @media (max-width: 420px) { .subtitle-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .jieba-diagnostic .connection-test { justify-self: start; }
@@ -1068,13 +1073,14 @@ button.import-button { color: inherit; }
 .word-mission-button span { color: var(--mo-muted); font-size: 12px; font-weight: 500; }
 
 .subtitle-panel {
+  position: relative;
   padding: 9px 18px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 14px;
   background: color-mix(in srgb, var(--mo-panel) 94%, black);
   color: var(--subtitle-color);
   text-shadow: var(--subtitle-glow);
-  font-size: clamp(16px, 4vw, 22px);
+  font-size: var(--subtitle-font-size, clamp(16px, 4vw, 22px));
   font-weight: 500;
   line-height: 1.35;
   text-align: center;
@@ -1082,6 +1088,10 @@ button.import-button { color: inherit; }
 }
 .subtitle-panel button { display: block; margin: 8px auto 0; min-height: 34px; padding: 0 13px; border: 1px solid var(--mo-accent); border-radius: 10px; background: color-mix(in srgb, var(--mo-accent) 12%, transparent); color: var(--mo-accent); font-size: 12px; font-weight: 700; cursor: pointer; text-shadow: none; }
 .subtitle-panel button:disabled { opacity: .65; cursor: default; }
+.subtitle-size-controls { position: absolute; top: 4px; right: 6px; display: flex; gap: 4px; opacity: .45; transition: opacity 120ms ease; }
+.subtitle-panel:hover .subtitle-size-controls, .subtitle-size-controls:focus-within { opacity: 1; }
+.subtitle-panel .subtitle-size-controls button { display: grid; width: 26px; min-height: 24px; margin: 0; padding: 0; place-items: center; border: 1px solid var(--mo-border); border-radius: 7px; background: color-mix(in srgb, var(--mo-panel) 88%, transparent); color: var(--mo-muted); font-size: 11px; font-weight: 700; cursor: pointer; }
+.subtitle-panel .subtitle-size-controls button:hover { color: var(--mo-accent); border-color: var(--mo-accent); }
 
 .subtitle-slot {
   position: relative;
