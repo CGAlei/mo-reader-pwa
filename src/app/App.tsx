@@ -197,6 +197,8 @@ export function App() {
   const activeSegmentIndexRef = useRef(-1);
   const translationAbortRef = useRef<AbortController | null>(null);
   const subtitlePanelRef = useRef<HTMLElement | null>(null);
+  const subtitleSizeRef = useRef<HTMLDivElement | null>(null);
+  const subtitleSizeTimerRef = useRef<number | null>(null);
   const textReviewResolverRef = useRef<((text: string | null) => void) | null>(null);
   const targetHudEntryRef = useRef<HudTimelineEntry | null>(null);
   const previousActiveWordRef = useRef(-1);
@@ -253,6 +255,7 @@ export function App() {
   const [theme, setTheme] = useState(initialPreferences.theme);
   const [subtitleColor, setSubtitleColor] = useState(() => normalizeSubtitleColor(initialPreferences.subtitleColor));
   const [subtitleFontSize, setSubtitleFontSize] = useState(() => normalizeSubtitleFontSize(initialPreferences.subtitleFontSize));
+  const [subtitleSizeOpen, setSubtitleSizeOpen] = useState(false);
   const [effects, setEffects] = useState(initialPreferences.effects);
   const [controlsMode, setControlsMode] = useState(initialPreferences.controlsMode);
   const [sleepMinutes, setSleepMinutes] = useState(0);
@@ -2066,12 +2069,48 @@ export function App() {
     localStorage.setItem(WORD_TTS_PREFERENCE_KEY, preference);
   }, []);
 
+  const scheduleSubtitleSizeClose = useCallback(() => {
+    if (subtitleSizeTimerRef.current !== null) window.clearTimeout(subtitleSizeTimerRef.current);
+    subtitleSizeTimerRef.current = window.setTimeout(() => {
+      subtitleSizeTimerRef.current = null;
+      setSubtitleSizeOpen(false);
+    }, 5000);
+  }, []);
+
+  const openSubtitleSizes = useCallback(() => {
+    setSubtitleSizeOpen(true);
+    scheduleSubtitleSizeClose();
+  }, [scheduleSubtitleSizeClose]);
+
   // A−/A+ en el propio panel de subtítulos. Si está en "Auto", parte del
   // tamaño realmente medido para que el primer clic no dé un salto.
   const adjustSubtitleFont = useCallback((delta: number) => {
     const measured = subtitlePanelRef.current ? Number.parseFloat(getComputedStyle(subtitlePanelRef.current).fontSize) : NaN;
     const fallback = Number.isFinite(measured) ? measured : 22;
     setSubtitleFontSize((current) => stepSubtitleFontSize(current, delta, fallback));
+    scheduleSubtitleSizeClose();
+  }, []);
+
+
+  useEffect(() => {
+    if (!subtitleSizeOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!subtitleSizeRef.current?.contains(event.target as Node)) {
+        setSubtitleSizeOpen(false);
+        if (subtitleSizeTimerRef.current !== null) {
+          window.clearTimeout(subtitleSizeTimerRef.current);
+          subtitleSizeTimerRef.current = null;
+        }
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [subtitleSizeOpen]);
+
+  useEffect(() => () => {
+    if (subtitleSizeTimerRef.current !== null) window.clearTimeout(subtitleSizeTimerRef.current);
   }, []);
 
   const openCollectionWord = useCallback((record: WordRecord) => {
@@ -2417,9 +2456,22 @@ export function App() {
             <div className={`subtitle-slot${showSubtitles ? '' : ' hidden'}`}>
               <aside className="subtitle-panel" aria-live="polite" ref={subtitlePanelRef}>
                 {activeSegment?.translation ?? (hasUsableTranslation ? 'Esperando reproducción…' : translationStatus ? <><button type="button" disabled>{translationStatus}</button><button type="button" onClick={() => translationAbortRef.current?.abort()}>Pausar</button></> : <button type="button" onClick={() => void generateActiveSessionTranslation()}>{translationResumeProgress ? `Continuar traducción · ${translationResumeProgress.completed}/${translationResumeProgress.total}` : 'Traducir'}</button>)}
-                <div className="subtitle-size-controls" aria-label="Tamaño de los subtítulos">
-                  <button type="button" onClick={() => adjustSubtitleFont(-2)} aria-label="Reducir el tamaño de los subtítulos">A−</button>
-                  <button type="button" onClick={() => adjustSubtitleFont(2)} aria-label="Aumentar el tamaño de los subtítulos">A+</button>
+                <div className="subtitle-size-footer" ref={subtitleSizeRef}>
+                  {subtitleSizeOpen ? (
+                    <div className="subtitle-size-controls" role="group" aria-label="Tamaño de los subtítulos">
+                      <button type="button" onClick={() => adjustSubtitleFont(-2)} aria-label="Reducir el tamaño de los subtítulos">A−</button>
+                      <output aria-live="polite">{subtitleFontSize === AUTO_SUBTITLE_FONT_SIZE ? 'Auto' : `${subtitleFontSize} px`}</output>
+                      <button type="button" onClick={() => adjustSubtitleFont(2)} aria-label="Aumentar el tamaño de los subtítulos">A+</button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="subtitle-size-toggle"
+                      aria-expanded={false}
+                      aria-label="Ajustar el tamaño de los subtítulos"
+                      onClick={() => openSubtitleSizes()}
+                    >Aa</button>
+                  )}
                 </div>
               </aside>
             </div>

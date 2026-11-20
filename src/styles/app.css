@@ -1088,10 +1088,17 @@ button.import-button { color: inherit; }
 }
 .subtitle-panel button { display: block; margin: 8px auto 0; min-height: 34px; padding: 0 13px; border: 1px solid var(--mo-accent); border-radius: 10px; background: color-mix(in srgb, var(--mo-accent) 12%, transparent); color: var(--mo-accent); font-size: 12px; font-weight: 700; cursor: pointer; text-shadow: none; }
 .subtitle-panel button:disabled { opacity: .65; cursor: default; }
-.subtitle-size-controls { position: absolute; top: 4px; right: 6px; display: flex; gap: 4px; opacity: .45; transition: opacity 120ms ease; }
-.subtitle-panel:hover .subtitle-size-controls, .subtitle-size-controls:focus-within { opacity: 1; }
-.subtitle-panel .subtitle-size-controls button { display: grid; width: 26px; min-height: 24px; margin: 0; padding: 0; place-items: center; border: 1px solid var(--mo-border); border-radius: 7px; background: color-mix(in srgb, var(--mo-panel) 88%, transparent); color: var(--mo-muted); font-size: 11px; font-weight: 700; cursor: pointer; }
-.subtitle-panel .subtitle-size-controls button:hover { color: var(--mo-accent); border-color: var(--mo-accent); }
+.subtitle-size-footer { display: flex; justify-content: flex-end; margin-top: 6px; }
+.subtitle-panel .subtitle-size-toggle { display: grid; min-width: 34px; min-height: 30px; margin: 0; padding: 0 10px; place-items: center; border: 1px solid var(--mo-border); border-radius: 8px; background: transparent; color: var(--mo-muted); font-size: 12px; font-weight: 700; }
+.subtitle-panel .subtitle-size-toggle:hover { border-color: var(--mo-accent); color: var(--mo-accent); }
+.subtitle-size-controls { display: flex; align-items: center; gap: 6px; }
+.subtitle-panel .subtitle-size-controls button { display: grid; width: 34px; min-height: 30px; margin: 0; padding: 0; place-items: center; border: 1px solid var(--mo-border); border-radius: 8px; background: color-mix(in srgb, var(--mo-panel) 88%, transparent); color: var(--mo-muted); font-size: 12px; font-weight: 700; }
+.subtitle-panel .subtitle-size-controls button:hover { border-color: var(--mo-accent); color: var(--mo-accent); }
+.subtitle-size-controls output { min-width: 50px; color: var(--mo-muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; text-shadow: none; }
+@media (pointer: coarse) {
+  .subtitle-panel .subtitle-size-toggle,
+  .subtitle-panel .subtitle-size-controls button { min-width: 44px; min-height: 44px; }
+}
 
 .subtitle-slot {
   position: relative;
