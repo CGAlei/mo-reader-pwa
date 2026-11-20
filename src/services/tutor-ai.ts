@@ -1,6 +1,7 @@
 import { parseTutorExplanation, type TutorExplanationRecord } from '../domain/tutor';
 import type { AiSecrets, AiSettings } from '../domain/enrichment';
 import { isRecord, nonEmptyString } from '../domain/guards';
+import { timedFetch } from './request-safety';
 import { sanitizeOpenRouterErrorDetail } from './openrouter';
 import { nonReasoningCompletion } from './openrouter-request';
 import { synthesizePreferredChineseText } from './tts-fallback';
@@ -66,7 +67,7 @@ async function responseError(response: Response): Promise<Error> {
 
 async function requestTutorExplanation(targetWord: string, targetPinyin: string, comparisonWords: string[], userQuery: string | undefined, model: string, apiKey: string): Promise<TutorExplanationRecord> {
   const maxTokens = Math.min(4500, 1400 + comparisonWords.length * 800);
-  const response = await fetch(`${API_BASE}/chat/completions`, {
+  const response = await timedFetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
     body: JSON.stringify({

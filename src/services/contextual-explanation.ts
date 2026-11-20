@@ -1,6 +1,7 @@
 import { buildContextualExplanationPrompt, parseContextualExplanation, type ContextualExplanation } from '../domain/contextual-explanation';
 import type { AiSettings } from '../domain/enrichment';
 import { isRecord, nonEmptyString } from '../domain/guards';
+import { timedFetch } from './request-safety';
 import { sanitizeOpenRouterErrorDetail } from './openrouter';
 import { nonReasoningCompletion } from './openrouter-request';
 
@@ -42,7 +43,7 @@ async function responseError(response: Response): Promise<Error> {
 }
 
 async function requestContextualExplanation(fragment: string, targetWord: string | null, model: string, apiKey: string): Promise<ContextualExplanation> {
-  const response = await fetch(`${API_BASE}/chat/completions`, {
+  const response = await timedFetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
     body: JSON.stringify({

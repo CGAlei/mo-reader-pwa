@@ -37,6 +37,11 @@ export function openMoReaderDatabase(): Promise<IDBDatabase> {
         if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store);
       }
     };
+    request.onblocked = () => {
+      // Otra pestaña con una versión anterior mantiene la base abierta: sin este
+      // aviso la app se quedaría esperando indefinidamente.
+      reject(new Error('Otra pestaña de Mo Reader está usando una versión anterior. Ciérrala y recarga esta.'));
+    };
     request.onsuccess = () => {
       const missing = Object.values(DATABASE_STORES).filter((store) => !request.result.objectStoreNames.contains(store));
       if (missing.length) {
@@ -44,6 +49,8 @@ export function openMoReaderDatabase(): Promise<IDBDatabase> {
         reject(new Error(`La base local no contiene las secciones necesarias: ${missing.join(', ')}.`));
         return;
       }
+      // Si otra pestaña necesita subir la versión, cerramos para no bloquearla.
+      request.result.onversionchange = () => request.result.close();
       resolve(request.result);
     };
     request.onerror = () => reject(request.error ?? new Error('No se pudo abrir IndexedDB.'));

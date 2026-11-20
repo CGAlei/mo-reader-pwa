@@ -74,10 +74,13 @@ export function cleanComparisonWords(words: readonly string[], targetWord = ''):
   return output.sort((a, b) => a.localeCompare(b));
 }
 
-export function tutorExplanationKey(targetWord: string, comparisonWords: readonly string[] = []): string {
+export function tutorExplanationKey(targetWord: string, comparisonWords: readonly string[] = [], userQuery?: string): string {
   const cleanTarget = targetWord.trim();
   const cleanComps = cleanComparisonWords(comparisonWords, cleanTarget);
-  return `${cleanTarget}\u0000${cleanComps.join(',')}`;
+  const query = userQuery?.trim().replace(/\s+/g, ' ') ?? '';
+  // La pregunta forma parte de la identidad: regenerar con otra duda no debe
+  // sobrescribir la explicación anterior (IndexedDB usa el id como clave).
+  return `${cleanTarget}\u0000${cleanComps.join(',')}${query ? `\u0001${query}` : ''}`;
 }
 
 export function buildTutorCycle(keys: readonly string[], previousLastKey: string | null = null, random: () => number = Math.random): string[] {
@@ -112,7 +115,7 @@ export function parseTutorExplanation(raw: unknown, input: { targetWord: string;
   const distinctionsEs = nonEmptyString(raw.distinctionsEs) ?? undefined;
   const targetWord = input.targetWord.trim();
   const comparisonWords = cleanComparisonWords(input.comparisonWords ?? [], targetWord);
-  const id = tutorExplanationKey(targetWord, comparisonWords);
+  const id = tutorExplanationKey(targetWord, comparisonWords, input.userQuery);
   const usage = isRecord(input.usage) ? input.usage : {};
   const generatedAt = input.generatedAt ?? new Date().toISOString();
 

@@ -22,6 +22,15 @@ describe('tutor domain', () => {
     expect(key2).toBe('呈现\u0000展示,表现');
   });
 
+  it('incluye la pregunta del usuario en la clave y no sobrescribe variantes', () => {
+    const plain = tutorExplanationKey('呈现', ['展示']);
+    const withQuery = tutorExplanationKey('呈现', ['展示'], '¿Se usa en textos formales?');
+    const sameQuery = tutorExplanationKey('呈现', ['展示'], '  ¿Se usa en textos   formales? ');
+    expect(withQuery).toBe(sameQuery);
+    expect(withQuery).not.toBe(plain);
+    expect(tutorExplanationKey('呈现', ['展示'], '   ')).toBe(plain);
+  });
+
   it('valida un registro de explicación del tutor correcto', () => {
     const record: TutorExplanationRecord = {
       version: 1,

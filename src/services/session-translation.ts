@@ -1,6 +1,7 @@
 import type { AiSettings } from '../domain/enrichment';
 import type { SubtitleSegment } from '../domain/models';
 import { isRecord, nonEmptyString } from '../domain/guards';
+import { timedFetch } from './request-safety';
 import { nonReasoningCompletion } from './openrouter-request';
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
 
@@ -103,7 +104,7 @@ export async function translateSessionSegments(
     let fatalError: Error | null = null;
     for (const model of models) {
       try {
-        const response = await fetch(`${API_BASE}/chat/completions`, {
+        const response = await timedFetch(`${API_BASE}/chat/completions`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
           body: JSON.stringify({ model, messages: [

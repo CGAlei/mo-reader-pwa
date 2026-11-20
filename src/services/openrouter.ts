@@ -2,6 +2,7 @@ import { isCompactChineseParagraph, WORD_INSIGHT_VERSION, type AiSettings, type 
 import { COLLOCATION_CATEGORIES, COLLOCATION_MAX_COUNT, COLLOCATION_MIN_COUNT, COLLOCATION_TARGET_COUNT, MAX_COLLOCATION_CHARACTERS, parseCollocationSet, type CollocationSet } from '../domain/collocation';
 import type { DictionaryEntry } from '../domain/models';
 import { isRecord, nonEmptyString } from '../domain/guards';
+import { timedFetch } from './request-safety';
 import { LEXICON_SCHEMA_VERSION, normalizePinyinToneless, validateLexicalEntry, type LexicalEntryV1 } from '../domain/lexicon';
 import { nonReasoningCompletion } from './openrouter-request';
 
@@ -158,7 +159,7 @@ function parseInsight(raw: unknown, entry: DictionaryEntry, model: string, usage
 
 async function requestClassification(entry: DictionaryEntry, insight: WordInsight, model: string, apiKey: string): Promise<WordLinguistics> {
   const prompt = `请只为这个现代汉语词生成结构化语言分类：“${entry.hanzi}”（拼音：${entry.pinyin}；词典义：${entry.meaning}）。已有说明：${insight.explanationZh}。partOfSpeech 最多选择三个准确词类；semanticTags 用一到三个简短的西班牙语主题；relatedWords 最多给五个真正有助于学习的简体中文词，并标明同义词、反义词、更常用替代词或常见搭配。不要列出目标词本身，只返回符合 schema 的 JSON。`;
-  const response = await fetch(`${API_BASE}/chat/completions`, {
+  const response = await timedFetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
     body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.2, ...nonReasoningCompletion(350), response_format: { type: 'json_schema', json_schema: { name: 'mo_reader_word_classification', strict: true, schema: LINGUISTICS_SCHEMA } }, provider: { require_parameters: true } }),
@@ -174,7 +175,7 @@ async function requestClassification(entry: DictionaryEntry, insight: WordInsigh
 }
 
 async function requestInsight(entry: DictionaryEntry, context: string, model: string, apiKey: string): Promise<WordInsight> {
-  const response = await fetch(`${API_BASE}/chat/completions`, {
+  const response = await timedFetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
     body: JSON.stringify({
@@ -197,7 +198,7 @@ async function requestInsight(entry: DictionaryEntry, context: string, model: st
 
 async function requestLexicalEntry(hanzi: string, context: string, model: string, apiKey: string): Promise<LexicalEntryV1> {
   const prompt = `Actúa como lexicógrafo experto en chino moderno y español. Crea una ficha para la palabra china simplificada “${hanzi}”. Contexto real de lectura: ${context || 'sin contexto adicional'}. Devuelve exactamente el hanzi consultado, pinyin estándar con marcas de tono y entre una y tres acepciones breves en español neutro, ordenadas de la más útil en este contexto a las alternativas relevantes. No escribas explicaciones, ejemplos, etiquetas ni texto fuera del JSON. No inventes una palabra si el fragmento no constituye una unidad léxica válida.`;
-  const response = await fetch(`${API_BASE}/chat/completions`, {
+  const response = await timedFetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
     body: JSON.stringify({
@@ -243,7 +244,7 @@ export interface OpenRouterKeyInfo {
 
 export async function getOpenRouterKeyInfo(apiKey: string): Promise<OpenRouterKeyInfo> {
   if (!apiKey.trim()) throw new Error('Pega primero la API key de OpenRouter.');
-  const response = await fetch(`${API_BASE}/key`, { headers: { Authorization: `Bearer ${apiKey.trim()}` } });
+  const response = await timedFetch(`${API_BASE}/key`, { headers: { Authorization: `Bearer ${apiKey.trim()}` } });
   if (!response.ok) throw await openRouterRequestError(response, 'La clave de OpenRouter no fue aceptada');
   const payload = await response.json() as unknown;
   if (!isRecord(payload) || !isRecord(payload.data)) throw new Error('OpenRouter devolvió información de cuenta inválida.');
@@ -282,7 +283,7 @@ function reasoningTokens(payload: Record<string, unknown>): number {
 
 async function testOpenRouterModel(model: string, scope: OpenRouterModelDiagnostic['scope'], apiKey: string): Promise<OpenRouterModelDiagnostic> {
   const structured = scope === 'Palabras';
-  const response = await fetch(`${API_BASE}/chat/completions`, {
+  const response = await timedFetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
     body: JSON.stringify({
@@ -399,7 +400,7 @@ function buildCollocationPrompt(entry: DictionaryEntry, context: string): string
 }
 
 async function requestCollocations(entry: DictionaryEntry, context: string, model: string, apiKey: string): Promise<CollocationSet> {
-  const response = await fetch(`${API_BASE}/chat/completions`, {
+  const response = await timedFetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
     body: JSON.stringify({
@@ -457,7 +458,7 @@ export async function generateReuseChineseText(prompt: string, settings: AiSetti
   onProgress?.(`OpenRouter: modelo principal ${models[0]}${models[1] ? ` · respaldo ${models[1]}` : ' · sin respaldo'}.`);
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}/chat/completions`, {
+    response = await timedFetch(`${API_BASE}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({

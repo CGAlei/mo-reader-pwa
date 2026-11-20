@@ -23,7 +23,7 @@ describe('backup de contenido enriquecido', () => {
 
   it('normaliza un backup anterior sin exigir los nuevos registros', () => {
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 1, exportedAt: '2026-09-01T00:00:00.000Z', insights: [insight], events: [], audio: [] });
-    expect(parsed.version).toBe(14);
+    expect(parsed.version).toBe(15);
     expect(parsed.records).toEqual([]);
   });
 
@@ -31,7 +31,7 @@ describe('backup de contenido enriquecido', () => {
     const legacyInsight = { ...insight, word: '复苏', pinyin: '' };
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 2, exportedAt: '2026-09-01T00:00:00.000Z', insights: [legacyInsight], events: [], audio: [], records: [{ version: 1, word: '复苏', pinyin: '', meaning: 'recuperación', firstSeenAt: '2026-09-01T00:00:00.000Z', lastSeenAt: '2026-09-01T00:00:00.000Z', tapCount: 1, longPressCount: 1, insightGenerationCount: 1, audioPlayCount: 0, interestScore: 8, favorite: false, hasInsight: true, hasAudio: false, sessionIds: [] }], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS });
     expect(parsed.records[0].word).toBe('复苏');
-    expect(parsed.version).toBe(14);
+    expect(parsed.version).toBe(15);
   });
 
   it('conserva colección, progreso y configuración en la versión nueva', () => {
@@ -62,7 +62,7 @@ describe('backup de contenido enriquecido', () => {
 
   it('acepta un backup transitorio v5 sin incorporar el core estático', () => {
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 5, exportedAt: '2026-09-05T00:00:00.000Z', insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS, srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, lexicon: { path: 'dictionary/lexicon-core.v1.jsonl', schemaVersion: 1, entryCount: 2, sha256: 'abc123' } });
-    expect(parsed.version).toBe(14);
+    expect(parsed.version).toBe(15);
   });
 
   it('conserva una definición local generada dentro del único JSON v6', () => {
@@ -81,7 +81,7 @@ describe('backup de contenido enriquecido', () => {
     const dictionary = { version: 1, entries: dictionaryToLexicalEntries(parseDictionaryText(bundledLexiconText)) };
     const listening = { version: 1, settings: { version: 1, group: 'favorites', period: '30d', order: 'recent', direction: 'desc', sessionSize: 20, timerMinutes: 30 }, current: null, history: [] };
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 8, exportedAt: '2026-09-07T00:00:00.000Z', insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS, srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, dictionary, listening });
-    expect(parsed.version).toBe(14);
+    expect(parsed.version).toBe(15);
     expect(parsed.listening?.settings.group).toBe('favorites');
     const legacy = parseBackupManifest({ app: 'mo-reader-pwa', version: 7, exportedAt: '2026-09-06T00:00:00.000Z', insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS, srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, dictionary });
     expect(legacy.listening).toBeNull();
@@ -124,7 +124,7 @@ describe('backup de contenido enriquecido', () => {
   });
 
   it('rechaza versiones o fichas dañadas antes de tocar IndexedDB', () => {
-    expect(() => parseBackupManifest({ app: 'mo-reader-pwa', version: 15, insights: [], events: [], audio: [] })).toThrow(/compatible/);
+    expect(() => parseBackupManifest({ app: 'mo-reader-pwa', version: 16, insights: [], events: [], audio: [] })).toThrow(/compatible/);
     expect(() => parseBackupManifest({ app: 'mo-reader-pwa', version: 1, insights: [{ version: 2, word: '坏' }], events: [], audio: [] })).toThrow(/dañados/);
   });
 
@@ -174,11 +174,44 @@ describe('backup de contenido enriquecido', () => {
       tutorExplanations: [tutorExplanation],
       tutorAudio,
     });
-    expect(parsed.version).toBe(14);
+    expect(parsed.version).toBe(15);
     expect(parsed.tutorExplanations).toHaveLength(1);
     expect(parsed.tutorExplanations[0].targetWord).toBe('呈现');
     expect(parsed.tutorAudio).toHaveLength(1);
     expect(parsed.tutorAudio[0].durationSeconds).toBe(45);
+  });
+
+  it('incluye las traducciones locales de sesión en backups v15', () => {
+    const dictionary = { version: 1, entries: dictionaryToLexicalEntries(parseDictionaryText(bundledLexiconText)) };
+    const translation = {
+      version: 1,
+      sessionId: 'historia::为什么',
+      updatedAt: '2026-11-19T20:00:00.000Z',
+      result: { language: 'es', model: 'deepseek/deepseek-v4.1-flash', segments: [{ start: 0, end: 2, text: '我们学习。', translation: 'Estudiamos.' }] },
+    };
+    const parsed = parseBackupManifest({
+      app: 'mo-reader-pwa',
+      version: 15,
+      exportedAt: '2026-11-19T20:00:00.000Z',
+      insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS,
+      srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, dictionary,
+      listening: { version: 3, settings: { version: 1, group: 'all', period: '30d', order: 'recent', direction: 'desc', sessionSize: 20, timerMinutes: 30 }, current: null, sessionPreview: null, history: [], exposureEvents: [] },
+      contextualExplanations: [], contextualAudio: [], contextualActivity: [], collocations: [], collocationAudio: [], collocationActivity: [],
+      tutorExplanations: [], tutorAudio: [], sessionTranslations: [translation],
+    });
+    expect(parsed.sessionTranslations).toHaveLength(1);
+    expect(parsed.sessionTranslations[0].sessionId).toBe('historia::为什么');
+
+    expect(() => parseBackupManifest({
+      app: 'mo-reader-pwa',
+      version: 15,
+      exportedAt: '2026-11-19T20:00:00.000Z',
+      insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS,
+      srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, dictionary,
+      listening: { version: 3, settings: { version: 1, group: 'all', period: '30d', order: 'recent', direction: 'desc', sessionSize: 20, timerMinutes: 30 }, current: null, sessionPreview: null, history: [], exposureEvents: [] },
+      contextualExplanations: [], contextualAudio: [], contextualActivity: [], collocations: [], collocationAudio: [], collocationActivity: [],
+      tutorExplanations: [], tutorAudio: [], sessionTranslations: [{ version: 2 }],
+    })).toThrow(/traducciones locales/);
   });
 
   it('rechaza un historial de escucha v8 incompleto', () => {
