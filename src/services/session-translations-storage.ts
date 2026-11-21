@@ -1,4 +1,5 @@
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
+import { assertTranslationsClean } from '../domain/subtitle-integrity';
 import type { SessionTranslationResult } from './session-translation';
 
 export interface StoredSessionTranslation {
@@ -25,6 +26,8 @@ function transactionDone(transaction: IDBTransaction, message: string): Promise<
 
 export async function saveSessionTranslation(sessionId: string, result: SessionTranslationResult): Promise<void> {
   if (!sessionId.trim()) throw new Error('La sesión no tiene identificador.');
+  // Puerta única: nunca se guarda una traducción con caracteres chinos.
+  assertTranslationsClean(result.segments.map((segment) => segment.translation));
   const database = await openMoReaderDatabase();
   try {
     const record: StoredSessionTranslation = {

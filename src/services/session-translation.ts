@@ -3,6 +3,7 @@ import type { SubtitleSegment } from '../domain/models';
 import { isRecord, nonEmptyString } from '../domain/guards';
 import { timedFetch } from './request-safety';
 import { nonReasoningCompletion } from './openrouter-request';
+import { assertTranslationsClean, clearDirtyTranslations, hanziLineNumbers, isCleanTranslation, sanitizeQuotedHanzi } from '../domain/subtitle-integrity';
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
 
 const API_BASE = 'https://openrouter.ai/api/v1';
@@ -16,16 +17,8 @@ export interface SessionTranslationResult {
   model: string;
 }
 
-export function hasChinese(value: string): boolean { return /[\u3400-\u9fff]/.test(value); }
-
-/**
- * Una traducción válida puede citar un nombre chino («啃老»), pero no debe ser
- * chino sin traducir. Exigimos que aparezca texto latino.
- */
-export function looksUntranslated(value: string): boolean {
-  if (!hasChinese(value)) return false;
-  return !/[a-záéíóúüñ]/i.test(value);
-}
+/** La traducción no debe contener caracteres chinos: se reintenta corrigiéndola. */
+class ChineseTextError extends Error {}
 
 /** Presupuesto de tokens proporcional al lote para evitar JSON truncado. */
 export function batchTokenBudget(batchLength: number): number {
@@ -104,7 +97,8 @@ export async function translateSessionSegments(
   const signature = segmentSignature(segments);
   const saved = jobKey ? await readJob(jobKey) : null;
   const output = saved?.signature === signature
-    ? saved.segments.map((segment) => ({ ...segment }))
+    // Las líneas con hanzi de un trabajo anterior se consideran pendientes.
+    ? clearDirtyTranslations(saved.segments.map((segment) => ({ ...segment })))
     : segments.map((segment) => ({ start: segment.start, end: segment.end, text: segment.text, translation: '' }));
   const batchSize = 12;
   const offsets = Array.from({ length: Math.ceil(segments.length / batchSize) }, (_, index) => index * batchSize)
@@ -115,13 +109,22 @@ export async function translateSessionSegments(
   onProgress?.(completed, segments.length);
   const failureDetails: string[] = [];
 
-  const requestTranslation = async (batch: readonly (typeof output)[number][], model: string): Promise<string[]> => {
+  const requestTranslation = async (batch: readonly (typeof output)[number][], model: string, repair = false): Promise<string[]> => {
     const lines = batch.map((segment, index) => `ID ${index}: ${segment.text}`).join('\n');
     const response = await timedFetch(`${API_BASE}/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
       body: JSON.stringify({ model, messages: [
-        { role: 'system', content: 'Eres traductor profesional de chino mandarín a español neutro. Devuelve únicamente JSON con el formato {"translations":{"ID 0":"..."}}. Traduce cada línea completa y no conserves chino salvo nombres propios.' },
+        {
+          role: 'system',
+          content: [
+            'Eres traductor profesional de chino mandarín a español neutro.',
+            'Devuelve únicamente JSON con el formato {"translations":{"ID 0":"..."}}.',
+            'Traduce cada línea completa.',
+            'No escribas ningún carácter chino: si un término no tiene equivalente directo, traduce su significado de forma natural en español.',
+            repair ? 'La respuesta anterior contenía caracteres chinos. Reescribe TODAS las líneas en español, sin un solo carácter chino.' : '',
+          ].filter(Boolean).join(' '),
+        },
         { role: 'user', content: `Líneas a traducir:\n${lines}` },
       ], temperature: 0.1, ...nonReasoningCompletion(batchTokenBudget(batch.length)) }),
     }, { signal });
@@ -141,8 +144,14 @@ export async function translateSessionSegments(
     if (!translations) throw new Error(`${model}: falta el objeto "translations".`);
     const values = batch.map((_segment, index) => nonEmptyString(translations[`ID ${index}`]) ?? '');
     if (values.some((value) => !value)) throw new Error(`${model}: faltan líneas traducidas.`);
-    if (values.some(looksUntranslated)) throw new Error(`${model}: devolvió chino sin traducir.`);
-    return values;
+    // Saneado determinista: elimina términos chinos entrecomillados.
+    const cleaned = values.map((value, index) => isCleanTranslation(value, batch[index].text) ? value : sanitizeQuotedHanzi(value));
+    if (cleaned.every((value, index) => value !== null && isCleanTranslation(value, batch[index].text))) {
+      return cleaned as string[];
+    }
+    const dirtyLines = hanziLineNumbers(values);
+    if (dirtyLines.length) throw new ChineseTextError(`${model}: la traducción contiene caracteres chinos (líneas ${dirtyLines.join(', ')}).`);
+    throw new Error(`${model}: líneas sin traducir o idénticas al original.`);
   };
 
   const translateRange = async (start: number, end: number): Promise<void> => {
@@ -151,22 +160,27 @@ export async function translateSessionSegments(
     if (!batch.some((segment) => !segment.translation)) return;
     let lastError: Error | null = null;
     for (const model of models) {
-      try {
-        const values = await requestTranslation(batch, model);
-        values.forEach((value, index) => { output[start + index].translation = value; });
-        completed += batch.length;
-        if (jobKey) {
-          const snapshot: TranslationJob = { version: 1, key: jobKey, signature, segments: output.map((segment) => ({ ...segment })), updatedAt: new Date().toISOString() };
-          saveQueue = saveQueue.then(() => writeJob(snapshot));
-          await saveQueue;
+      for (const repair of [false, true, true]) {
+        try {
+          const values = await requestTranslation(batch, model, repair);
+          values.forEach((value, index) => { output[start + index].translation = value; });
+          completed += batch.length;
+          if (jobKey) {
+            const snapshot: TranslationJob = { version: 1, key: jobKey, signature, segments: output.map((segment) => ({ ...segment })), updatedAt: new Date().toISOString() };
+            saveQueue = saveQueue.then(() => writeJob(snapshot));
+            await saveQueue;
+          }
+          onProgress?.(Math.min(completed, segments.length), segments.length);
+          return;
+        } catch (reason) {
+          if (signal?.aborted) throw reason;
+          if (reason instanceof FatalTranslationError) throw reason;
+          lastError = reason instanceof Error ? reason : new Error(String(reason));
+          if (failureDetails.length < 12) failureDetails.push(lastError.message);
+          // Solo merece la pena repetir con el mismo modelo si el problema es
+          // que dejó hanzi en el texto; otros fallos pasan al modelo siguiente.
+          if (!(reason instanceof ChineseTextError)) break;
         }
-        onProgress?.(Math.min(completed, segments.length), segments.length);
-        return;
-      } catch (reason) {
-        if (signal?.aborted) throw reason;
-        if (reason instanceof FatalTranslationError) throw reason;
-        lastError = reason instanceof Error ? reason : new Error(String(reason));
-        if (failureDetails.length < 12) failureDetails.push(lastError.message);
       }
     }
     // Un lote grande puede truncarse o exceder el contexto: se parte por la mitad
@@ -189,5 +203,6 @@ export async function translateSessionSegments(
   await Promise.all(workers);
   await saveQueue;
   if (output.some((segment) => !segment.translation)) throw new Error('La traducción quedó incompleta; no se guardó el archivo.');
+  assertTranslationsClean(output.map((segment) => segment.translation));
   return { language: 'es', segments: output, model: models[0] };
 }

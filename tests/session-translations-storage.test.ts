@@ -31,3 +31,15 @@ describe('traducción guardada en el dispositivo', () => {
     await expect(saveSessionTranslation('   ', translation)).rejects.toThrow();
   });
 });
+
+describe('guardia de integridad al guardar', () => {
+  it('rechaza guardar una traducción con caracteres chinos', async () => {
+    const dirty: SessionTranslationResult = {
+      language: 'es',
+      model: 'deepseek/deepseek-v4.1-flash',
+      segments: [{ start: 0, end: 2, text: '新型啃老', translation: 'El nuevo "nuevo啃老" sigue creciendo.' }],
+    };
+    await expect(saveSessionTranslation('sesion-sucia', dirty)).rejects.toThrow(/no válidas/);
+    expect(await loadSessionTranslation('sesion-sucia')).toBeNull();
+  });
+});

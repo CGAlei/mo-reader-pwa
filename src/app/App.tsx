@@ -27,6 +27,7 @@ import { scanLibraryFiles } from '../domain/library-scanner';
 import { DERIVED_COLLECTION, generatedSessionDirectory, getSessionLibraryLocation, IMPORTED_COLLECTION, INBOX_TOPIC, rootContainsTopicLibraries, sessionMatchesDestination, unclassifiedImportDirectory } from '../domain/library-organization';
 import { buildTimedSubtitleSegments, mergeTranslations, parseSessionJson } from '../domain/session-parser';
 import { DEFAULT_SUBTITLE_COLOR, normalizeSubtitleColor } from '../domain/subtitle-colors';
+import { isCleanTranslation } from '../domain/subtitle-integrity';
 import { AUTO_SUBTITLE_FONT_SIZE, normalizeSubtitleFontSize, stepSubtitleFontSize, subtitleFontCss } from '../domain/subtitle-typography';
 import { anchoredScrollTop, centeredScrollTop, findActiveIndex } from '../domain/timeline';
 import { nextSmoothScrollPosition } from '../domain/scroll-motion';
@@ -1624,6 +1625,14 @@ export function App() {
           }
         }
         if (requestId !== sessionLoadRequestRef.current) return;
+        const dirtyTranslations = segments.filter((segment) => segment.translation && !isCleanTranslation(segment.translation, segment.text)).length;
+        if (dirtyTranslations > 0) {
+          console.warn(`[Mo Reader] La traducción guardada tiene ${dirtyTranslations} línea(s) con caracteres chinos.`);
+          setTranslationNotice({
+            message: `La traducción guardada incluye ${dirtyTranslations} línea(s) con texto chino. Vuelve a traducirla para corregirlas.`,
+            action: { label: 'Reparar traducción', run: () => void generateActiveSessionTranslation() },
+          });
+        }
         nextParsed = { ...base, segments, warnings };
         parsedSessionCacheRef.current.set(session.id, nextParsed);
         if (parsedSessionCacheRef.current.size > 3) {
