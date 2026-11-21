@@ -163,6 +163,22 @@ Comprueba también que el archivo existe:
 cat ~/.local/share/applications/mo-reader.desktop
 ```
 
+**Al abrir Mo Reader se enfoca una terminal en lugar de la app**
+
+El lanzador identifica la ventana por su clase de webapp
+(`brave-localhost__-Default`, `chromium-localhost__-Default`…) y su título, no
+por el texto suelto «Mo Reader». Así una terminal o sesión cuyo título menciona
+el proyecto (por ejemplo, «MO Reader backup synchronization») no se confunde
+con la aplicación. Si aun así no aparece la ventana:
+
+```bash
+mo-reader-web status
+hyprctl clients | grep -i "mo reader"
+```
+
+El acceso directo apunta al script del repositorio, así que estos cambios no
+requieren reinstalarlo.
+
 **Aparecen dos «Mo Reader» en el menú**
 
 Pasa si además se creó una webapp con `omarchy-webapp-install`, que genera
