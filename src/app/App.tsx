@@ -62,7 +62,7 @@ import { getAllSrsCards, loadSrsSettings, reviewSrsCard, saveSrsSettings, setWor
 import { loadStoredBackupDictionary } from '../services/dictionary-backup';
 import { clearGeneratedSessionDraft, loadGeneratedSessionDraft, saveAndVerifyGeneratedSessionDraft, saveGeneratedSessionDraft } from '../services/generated-session-drafts';
 import { clearSessionTranslationJob, getSessionTranslationJobProgress, translateSessionSegments, type SessionTranslationResult } from '../services/session-translation';
-import { loadSessionTranslation, saveSessionTranslation } from '../services/session-translations-storage';
+import { deleteSessionTranslation, loadSessionTranslation, saveSessionTranslation } from '../services/session-translations-storage';
 import { validateUploadedSessionAudio } from '../services/audio-validation';
 import bundledLexiconText from '../assets/lexicon-core.v1.jsonl?raw';
 
@@ -1464,7 +1464,17 @@ export function App() {
 
     let writableDirectory: FileSystemDirectoryHandleLike | null = null;
     try {
-      if (!aiSecrets.openRouterApiKey.trim()) throw new Error('Configura la API key de OpenRouter en IA y voz.');
+      // Las credenciales pueden haberse perdido al recargar (modo "solo sesión")
+      // o no haberse cargado aún: se reintenta leerlas antes de fallar.
+      let apiKey = aiSecrets.openRouterApiKey.trim();
+      if (!apiKey) {
+        const fresh = await loadAiSecrets(aiSettings.credentialStorage).catch(() => null);
+        if (fresh && fresh.openRouterApiKey.trim()) {
+          apiKey = fresh.openRouterApiKey.trim();
+          setAiSecrets(fresh);
+        }
+      }
+      if (!apiKey) throw new Error('Configura la API key de OpenRouter en IA y voz.');
 
       if (requestedDirectory) {
         try {
@@ -1484,7 +1494,7 @@ export function App() {
       const result = await translateSessionSegments(
         timedSegments,
         aiSettings,
-        aiSecrets.openRouterApiKey,
+        apiKey,
         (done, total) => setTranslationStatus(`Traduciendo ${done} de ${total} segmentos…`),
         session.id,
         controller.signal,
@@ -1541,6 +1551,25 @@ export function App() {
       setTranslationStatus('');
     }
   }
+
+  const resetActiveSessionTranslation = useCallback(async () => {
+    const session = activeSession;
+    if (!session) return;
+    const confirmed = window.confirm('Se borrará la traducción guardada en este dispositivo y se generará de nuevo. El .es.json de la carpeta se sobrescribirá al terminar. ¿Continuar?');
+    if (!confirmed) return;
+    try {
+      await deleteSessionTranslation(session.id);
+    } catch (reason) {
+      console.warn('[Mo Reader] No se pudo borrar la traducción local.', reason);
+    }
+    const current = parsedSessionCacheRef.current.get(session.id) ?? parsed;
+    if (current) {
+      const stripped: ParsedSession = { ...current, segments: current.segments.map((segment) => ({ ...segment, translation: undefined })) };
+      parsedSessionCacheRef.current.set(session.id, stripped);
+      setParsed(stripped);
+      await generateActiveSessionTranslation({ session, parsed: stripped });
+    }
+  }, [activeSession, parsed]);
 
   function applyLocalTranslation(session: ReaderSession, result: SessionTranslationResult, fallbackParsed?: ParsedSession): void {
     const current = parsedSessionCacheRef.current.get(session.id) ?? fallbackParsed ?? parsed;
@@ -2473,6 +2502,15 @@ export function App() {
               <aside className="subtitle-panel" aria-live="polite" ref={subtitlePanelRef}>
                 {activeSegment?.translation ?? (hasUsableTranslation ? 'Esperando reproducción…' : translationStatus ? <><button type="button" disabled>{translationStatus}</button><button type="button" onClick={() => translationAbortRef.current?.abort()}>Pausar</button></> : <button type="button" onClick={() => void generateActiveSessionTranslation()}>{translationResumeProgress ? `Continuar traducción · ${translationResumeProgress.completed}/${translationResumeProgress.total}` : 'Traducir'}</button>)}
                 <div className="subtitle-size-footer" ref={subtitleSizeRef}>
+                  {hasUsableTranslation && (
+                    <button
+                      type="button"
+                      className="subtitle-retranslate"
+                      aria-label="Borrar la traducción guardada y volver a traducir"
+                      title="Volver a traducir (borra la copia local)"
+                      onClick={() => void resetActiveSessionTranslation()}
+                    >↻</button>
+                  )}
                   {subtitleSizeOpen ? (
                     <div className="subtitle-size-controls" role="group" aria-label="Tamaño de los subtítulos">
                       <button type="button" onClick={() => adjustSubtitleFont(-2)} aria-label="Reducir el tamaño de los subtítulos">A−</button>
