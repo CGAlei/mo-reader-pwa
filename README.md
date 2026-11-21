@@ -59,6 +59,20 @@ La app compilada queda en `dist/`. `npm run build` también genera el service
 worker con la lista completa de recursos offline (interfaz, modales, fuentes y
 segmentador).
 
+El repositorio contiene **código, pruebas y documentación**, no tus datos. En el
+equipo nuevo:
+
+1. Instala el acceso directo:
+   `./scripts/install-desktop-shortcut.sh`
+2. Abre **Mo Reader** y entra en **Ajustes → Datos y backup**.
+3. Conecta **Google Drive** con el mismo Client ID y Client secret y pulsa
+   **Restaurar** sobre el backup más reciente. Si no usas la nube, copia el ZIP
+   a mano y usa **Restaurar backup**.
+4. Usa siempre `http://localhost:5173/`: el origen es la identidad de los datos.
+
+Detalle del proceso y de qué se guarda dónde:
+[Base de conocimiento](docs/AI_KNOWLEDGE_BASE.md#migrar-todo-a-otro-ordenador).
+
 ## Acceso directo en el menú de aplicaciones (Omarchy)
 
 Para abrir la webapp sin escribir comandos: búscala como **Mo Reader** en el

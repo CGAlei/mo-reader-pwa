@@ -437,6 +437,52 @@ npm run build
   2. **Restaurar backup → seleccionar archivo**.
   3. Seguir usando exportaciones locales periódicas.
 
+### Migrar todo a otro ordenador
+
+Qué viaja por git y qué no:
+
+| Elemento | ¿En git? | Cómo se recupera |
+|---|---|---|
+| Código, tests, docs, KB, scripts | Sí | `git clone` |
+| `dist/` compilado | No | `npm ci && npm run build` |
+| IndexedDB (palabras, SRS, progreso, traducciones) | No | Backup ZIP |
+| Audios TTS | No | Backup ZIP |
+| Backups ZIP | No | Google Drive o copia manual |
+| Client ID / Client secret | No, a propósito | Gestor de contraseñas / consola de Google |
+| Refresh token | No | Se genera al conectar en cada dispositivo |
+| `sessions/`, `node_modules/`, `backups/` | No | Copiar aparte / reinstalar |
+
+Runbook:
+
+```bash
+# 1. Código
+git clone https://github.com/CGAlei/mo-reader-pwa.git
+cd mo-reader-pwa
+npm ci
+npm run build
+./scripts/install-desktop-shortcut.sh
+
+# 2. Verificación
+npm run check
+./scripts/mo-reader-web
+```
+
+3. **Datos** (no vienen en el clon): Ajustes → Datos y backup → Backup en la
+   nube → pegar Client ID + Client secret → **Conectar** → **Restaurar** el
+   backup más reciente. La restauración fusiona (newest-wins); no hay que borrar
+   nada antes.
+4. **Sin nube**: copiar el ZIP al equipo nuevo y usar **Restaurar backup →
+   seleccionar archivo**.
+5. **Android**: copiar `dist/` y servir en el mismo puerto; mismo Client ID y
+   secret; restaurar desde la nube.
+6. **Origen**: `http://localhost:5173/` también en el equipo nuevo. Otro puerto
+   crea una base vacía y no verá el token anterior.
+
+Comprobación mínima tras migrar: palabras de diccionario, palabras en la
+colección, audios, repasos SRS, abrir una sesión y reproducir audio. Si el backup
+más reciente estuviera dañado, restaurar el anterior de la lista: por eso se
+conservan 10.
+
 ## 13. Cronología de incidentes
 
 | Fecha | Síntoma | Causa | Resolución |
