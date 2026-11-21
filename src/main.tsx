@@ -3,7 +3,14 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { requestPersistentStorage } from './services/storage';
+import { completeDriveAuthorization } from './services/drive-auth';
 import './styles/app.css';
+
+// Si Google acaba de redirigir con ?code=..., canjeamos el código antes de
+// pintar la app y dejamos la URL limpia.
+void completeDriveAuthorization().then((result) => {
+  if (result.status === 'error') console.warn('[Mo Reader] Google Drive:', result.message);
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

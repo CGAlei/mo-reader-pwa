@@ -65,3 +65,16 @@ actualización y usa **Ajustes → Aplicación** para comparar *Instalada* y
 
 Prueba lectura corta, lectura larga, pantalla apagada, restauración, backup y
 modo avión antes de usar la PWA como biblioteca principal.
+
+## Backup en Google Drive
+
+Para llevar el progreso entre el escritorio y Android sin cables:
+
+1. Crea un Client ID OAuth de tipo **App de escritorio** en Google Cloud con la
+   API de Drive habilitada y la pantalla de consentimiento **En producción**.
+2. En **Ajustes → Datos y backup → Backup en la nube**, pega el Client ID y
+   conecta la cuenta.
+3. Usa **Subir backup ahora** en un dispositivo y **Restaurar** en el otro.
+
+Mismo Client ID en todos los dispositivos; no hace falta rclone ni un servidor.
+Detalle y solución de problemas: [BACKUP_CLOUD.md](BACKUP_CLOUD.md).

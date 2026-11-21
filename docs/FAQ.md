@@ -47,6 +47,17 @@ Lectura, karaoke, SRS y traducciones locales siguen funcionando en ese navegador
 
 Sí, con sesiones y recursos ya locales. Las funciones de IA necesitan conexión.
 
+## ¿Cómo paso el progreso del ordenador al móvil?
+
+Con **Ajustes → Datos y backup → Backup en la nube**. Conecta la misma cuenta de
+Google Drive en ambos dispositivos, sube el backup en uno y pulsa **Restaurar**
+en el otro. La restauración fusiona y conserva lo más reciente. Se necesitan
+unos minutos de configuración inicial del Client ID; pasos en
+[BACKUP_CLOUD.md](BACKUP_CLOUD.md).
+
+También puedes seguir usando **Exportar backup** y pasar el ZIP a mano: la
+restauración desde archivo funciona igual.
+
 ## ¿Por qué cambia el progreso al mover una sesión?
 
 La identidad histórica incluye la ruta. Conserva un backup antes de reorganizar.

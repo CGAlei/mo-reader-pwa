@@ -12,3 +12,9 @@ base; el audio se abre solo al seleccionar una sesión.
 
 Las llamadas de IA son enriquecimiento opcional. La lectura, reproducción,
 progreso y SRS se mantienen locales.
+
+El backup se genera en streaming (`fflate`) hacia OPFS y nunca se materializa
+entero en RAM. La copia en la nube es opcional: OAuth PKCE con un cliente de
+escritorio de Google (`drive.file`), subida reanudable a la carpeta `Mo Reader`
+y retención de los 10 backups más recientes. Restaurar fusiona con lo local y
+gana el dato más reciente.

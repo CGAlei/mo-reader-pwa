@@ -15,6 +15,7 @@ y herramientas de enriquecimiento bajo demanda.
 - Diccionario local, “Mis palabras”, favoritos y repaso SRS.
 - Explicaciones contextuales guardadas localmente.
 - Backup y restauración de progreso, fichas, SRS y audio generado.
+- Copia opcional de los backups en Google Drive para restaurarlos en Android.
 - Instalación como PWA y lectura local sin servidor de reproducción.
 
 ## Requisitos
@@ -83,6 +84,9 @@ Instrucciones completas, comandos útiles y solución de problemas:
 4. Usa "Instalar app" para añadirla a la pantalla de inicio. A partir de ahí
    funciona sin internet.
 5. No borres los datos del sitio y haz backups ZIP periódicos.
+6. Para pasar el progreso entre el equipo y el móvil, conecta Google Drive en
+   **Ajustes → Datos y backup** y restaura el backup desde el otro dispositivo.
+   Ver [Backup en Google Drive](docs/BACKUP_CLOUD.md).
 
 ## Biblioteca recomendada
 
@@ -110,6 +114,7 @@ Tema/Importado/Nombre de sesión/
 ## Documentación
 
 - [Instalación](docs/INSTALLATION.md)
+- [Backup en Google Drive](docs/BACKUP_CLOUD.md)
 - [Acceso directo en el menú](docs/DESKTOP_SHORTCUT.md)
 - [Manual de uso](docs/USER_MANUAL.md)
 - [Funciones y límites](docs/FEATURES.md)

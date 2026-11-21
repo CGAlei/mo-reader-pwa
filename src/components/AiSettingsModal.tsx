@@ -6,6 +6,9 @@ import { getOpenRouterKeyInfo, testConfiguredOpenRouterModels, type OpenRouterKe
 import { createEnrichmentBackup, getEnrichmentBackupSummary, restoreEnrichmentBackup, verifyEnrichmentBackup, type EnrichmentBackupSummary } from '../services/enrichment-backup';
 import { getBackupStatus, type BackupStatus } from '../services/backup-status';
 import { formatBytes, getStorageEstimate, type StorageEstimate } from '../services/storage';
+import { getDriveSettings, isDriveConnected } from '../services/drive-auth';
+import { uploadDriveBackup } from '../services/drive-backup';
+import { DriveBackupPanel } from './DriveBackupPanel';
 import type { DictionaryIndex } from '../domain/models';
 import { TEXT_MODELS } from '../domain/text-models';
 import { getElevenLabsSubscription, listElevenLabsVoices, type ElevenLabsSubscription, type ElevenLabsVoice } from '../services/elevenlabs';
@@ -56,7 +59,8 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
   const [ttsTab, setTtsTab] = useState<'azure' | 'elevenlabs'>('elevenlabs');
   const [backupSummary, setBackupSummary] = useState<EnrichmentBackupSummary>({ words: 0, dictionaryWords: dictionary.size, audio: 0, events: 0, reviews: 0, collocations: 0, collocationAudio: 0, tutorExplanations: 0, tutorAudio: 0 });
   const [transferring, setTransferring] = useState<'export' | 'import' | 'verify' | null>(null);
-  const [progress, setProgress] = useState<{ label: string; done: number; total: number } | null>(null);
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [progress, setProgress] = useState<{ label: string; done: number; total: number; percent?: boolean } | null>(null);
   const [backupStatus, setBackupStatus] = useState<BackupStatus>(() => getBackupStatus());
   const [storageEstimate, setStorageEstimate] = useState<StorageEstimate | null>(null);
   const [jiebaDiagnostic, setJiebaDiagnostic] = useState<JiebaDiagnostic | null>(null);
@@ -222,14 +226,33 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
       anchor.click();
       anchor.remove();
       // El ZIP puede ser grande: damos margen a la descarga antes de liberar la
-      // URL y el archivo temporal, en lugar de revocar casi de inmediato.
-      window.setTimeout(() => {
-        URL.revokeObjectURL(url);
-        void result.cleanup().catch(() => undefined);
-      }, 60_000);
+      // URL y el archivo temporal, en lugar de revocar casi de inmediato. Si se
+      // sube a Drive, esperamos a que termine para no borrar el origen a mitad.
+      let pendingCleanup: (() => Promise<void>) | null = result.cleanup;
+      const releaseLater = (): void => {
+        window.setTimeout(() => {
+          URL.revokeObjectURL(url);
+          void pendingCleanup?.().catch(() => undefined);
+        }, 60_000);
+      };
       setBackupSummary(result.summary);
       setBackupStatus(getBackupStatus());
-      setStatus(`Backup completo · ${result.summary.dictionaryWords} palabras de diccionario, ${result.summary.words} en tu colección y ${result.summary.audio} audios.`);
+      let cloudNote = '';
+      if (isDriveConnected() && getDriveSettings().autoUpload) {
+        setStatus('Subiendo el backup a Google Drive…');
+        setProgress({ label: 'Subiendo a Google Drive', done: 0, total: result.blob.size || 1, percent: true });
+        try {
+          const uploaded = await uploadDriveBackup(result.blob, result.summary, (done, total) => setProgress({ label: 'Subiendo a Google Drive', done, total: total || 1, percent: true }));
+          cloudNote = ` y subido a Drive (${uploaded.name}) ✓`;
+        } catch (reason) {
+          cloudNote = `; no se pudo subir a Drive: ${reason instanceof Error ? reason.message : 'error de red'}`;
+        } finally {
+          await result.cleanup().catch(() => undefined);
+          pendingCleanup = null;
+        }
+      }
+      releaseLater();
+      setStatus(`Backup completo${cloudNote} · ${result.summary.dictionaryWords} palabras de diccionario, ${result.summary.words} en tu colección y ${result.summary.audio} audios.`);
     } catch (reason) {
       setStatus(reason instanceof Error ? reason.message : 'No se pudo exportar el backup.');
     } finally {
@@ -465,14 +488,28 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
             <p>El ZIP contiene un único JSON con palabras generadas, favoritos, estadísticas, progreso de lectura, tarjetas, repaso, historial de escucha y configuración, más los audios TTS. Nunca incluye tus API keys.</p>
             <p className={backupStatus.pendingChanges ? 'backup-pending' : 'backup-current'}>{backupStatus.pendingChanges ? `${backupStatus.pendingChanges} cambios sin respaldar` : backupStatus.lastBackupAt ? `Backup actualizado · ${new Date(backupStatus.lastBackupAt).toLocaleDateString()}` : 'Todavía no se creó un backup'}</p>
             {storageEstimate && <p className="backup-storage-note">Uso local: {formatBytes(storageEstimate.usage)} de {formatBytes(storageEstimate.quota)} disponibles.</p>}
-            {progress && progress.total > 0 && <div className="backup-progress" role="status" aria-live="polite"><div className="backup-progress-bar"><i style={{ width: `${Math.min(100, Math.round((progress.done / progress.total) * 100))}%` }} /></div><span>{progress.label} {progress.done} de {progress.total}…</span></div>}
+            {progress && progress.total > 0 && <div className="backup-progress" role="status" aria-live="polite"><div className="backup-progress-bar"><i style={{ width: `${Math.min(100, Math.round((progress.done / progress.total) * 100))}%` }} /></div><span>{progress.label} {progress.percent ? `${Math.min(100, Math.round((progress.done / progress.total) * 100))} %` : `${progress.done} de ${progress.total}`}…</span></div>}
             <div className="backup-actions">
-              <button type="button" disabled={transferring !== null} onClick={() => void exportBackup()}>{transferring === 'export' ? 'Preparando…' : 'Exportar backup'}</button>
-              <button type="button" disabled={transferring !== null} onClick={() => backupInputRef.current?.click()}>{transferring === 'import' ? 'Restaurando…' : 'Restaurar backup'}</button>
-              <button type="button" disabled={transferring !== null} onClick={() => verifyInputRef.current?.click()}>{transferring === 'verify' ? 'Comprobando…' : 'Comprobar backup'}</button>
+              <button type="button" disabled={transferring !== null || driveBusy} onClick={() => void exportBackup()}>{transferring === 'export' ? 'Preparando…' : 'Exportar backup'}</button>
+              <button type="button" disabled={transferring !== null || driveBusy} onClick={() => backupInputRef.current?.click()}>{transferring === 'import' ? 'Restaurando…' : 'Restaurar backup'}</button>
+              <button type="button" disabled={transferring !== null || driveBusy} onClick={() => verifyInputRef.current?.click()}>{transferring === 'verify' ? 'Comprobando…' : 'Comprobar backup'}</button>
               <input ref={backupInputRef} className="hidden-input" type="file" accept=".zip,application/zip" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importBackup(file); }} />
               <input ref={verifyInputRef} className="hidden-input" type="file" accept=".zip,application/zip" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void verifyBackup(file); }} />
             </div>
+            <DriveBackupPanel
+              dictionary={dictionary}
+              disabled={transferring !== null}
+              onBusyChange={setDriveBusy}
+              onBackupCreated={() => {
+                setBackupStatus(getBackupStatus());
+                void getEnrichmentBackupSummary(dictionary.size).then(setBackupSummary).catch(() => undefined);
+              }}
+              onRestored={(summary) => {
+                setBackupSummary(summary);
+                setBackupStatus(getBackupStatus());
+                onDataRestored();
+              }}
+            />
           </section>
 
           <section className="settings-group compact-group">
