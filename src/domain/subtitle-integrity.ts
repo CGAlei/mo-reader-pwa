@@ -69,3 +69,45 @@ export function seedTranslations<T extends { start: number; text: string; transl
     };
   });
 }
+
+export interface TranslationQualityReport {
+  total: number;
+  /** Líneas que superan 3,5× el original (o 90 caracteres). */
+  long: number;
+  /** Líneas que exigen más de 22 caracteres por segundo de lectura. */
+  fast: number;
+  /** Líneas sin texto en español. */
+  untranslated: number;
+  /** Caracteres por segundo del segmento más exigente. */
+  worstCharactersPerSecond: number;
+}
+
+/**
+ * Métricas de legibilidad del subtítulo. No bloquean nada: sirven para registrar
+ * en consola si la traducción se está alargando demasiado para el karaoke.
+ */
+export function translationQualityReport(
+  segments: readonly { start: number; end: number; text: string; translation: string }[],
+): TranslationQualityReport {
+  let long = 0;
+  let fast = 0;
+  let untranslated = 0;
+  let worst = 0;
+  for (const segment of segments) {
+    const translation = segment.translation.trim();
+    if (!isCleanTranslation(translation, segment.text)) untranslated += 1;
+    const limit = Math.max(90, Math.round([...segment.text.trim()].length * 3.5));
+    if ([...translation].length > limit) long += 1;
+    const duration = Math.max(0.1, segment.end - segment.start);
+    const cps = [...translation].length / duration;
+    if (cps > 22) fast += 1;
+    worst = Math.max(worst, cps);
+  }
+  return {
+    total: segments.length,
+    long,
+    fast,
+    untranslated,
+    worstCharactersPerSecond: Math.round(worst * 10) / 10,
+  };
+}

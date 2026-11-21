@@ -14,6 +14,19 @@ mismo nombre base y están en la misma carpeta.
 El audio externo queda sin clasificar y se guarda en `00 - Nuevas generaciones`.
 Para crear esa carpeta hermana, el navegador necesita permiso sobre la raíz.
 
+## ¿La traducción puede conservar palabras chinas?
+
+La política actual: **el subtítulo debe quedar en español**. El prompt pide
+traducir términos difíciles en una o dos palabras, sin glosas largas ni hanzi.
+
+La validación, como red de seguridad, acepta una línea con un término chino
+siempre que tenga texto en español (p. ej. «nuevo啃老»); solo rechaza líneas
+sin ninguna palabra en español. Si el modelo deja chino, se reintenta la
+reparación antes de dar el lote por fallido.
+
+Al terminar cada traducción la consola registra métricas de legibilidad (líneas
+largas, líneas rápidas >22 caracteres/segundo y líneas sin traducir).
+
 ## El botón Traducir no hace nada (Brave y otros navegadores)
 
 Algunos navegadores no exponen la File System Access API. Compruébalo en la

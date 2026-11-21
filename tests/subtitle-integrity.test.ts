@@ -7,6 +7,7 @@ import {
   hanziLineNumbers,
   hasHanzi,
   isCleanTranslation,
+  translationQualityReport,
 } from '../src/domain/subtitle-integrity';
 
 describe('integridad de traducciones', () => {
@@ -63,5 +64,25 @@ describe('integridad de traducciones', () => {
     expect(hanziLineNumbers(values)).toEqual([2, 3]);
     expect(() => assertTranslationsClean(values)).toThrow(/3/);
     expect(() => assertTranslationsClean(['Válida.', 'El término «啃老» citado.'])).not.toThrow();
+  });
+});
+
+describe('métricas de calidad del subtítulo', () => {
+  it('cuenta líneas largas, rápidas y sin traducir', () => {
+    const report = translationQualityReport([
+      { start: 0, end: 5, text: '很短', translation: 'Corto.' },
+      { start: 5, end: 5.5, text: '短句', translation: 'Una frase bastante larga para medio segundo de audio.' },
+      { start: 6, end: 9, text: '很长很长的中文句子', translation: 'Esta traducción es mucho más larga que el original y además se lee muy rápido, por eso cuenta como línea rápida y larga a la vez.' },
+    ]);
+    expect(report.total).toBe(3);
+    expect(report.untranslated).toBe(0);
+    expect(report.fast).toBeGreaterThanOrEqual(2);
+    expect(report.long).toBeGreaterThanOrEqual(1);
+    expect(report.worstCharactersPerSecond).toBeGreaterThan(22);
+  });
+
+  it('marca como sin traducir las líneas que solo tienen chino', () => {
+    const report = translationQualityReport([{ start: 0, end: 2, text: '啃老', translation: '啃老' }]);
+    expect(report.untranslated).toBe(1);
   });
 });

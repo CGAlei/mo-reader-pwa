@@ -27,7 +27,7 @@ import { scanLibraryFiles } from '../domain/library-scanner';
 import { DERIVED_COLLECTION, generatedSessionDirectory, getSessionLibraryLocation, IMPORTED_COLLECTION, INBOX_TOPIC, rootContainsTopicLibraries, sessionMatchesDestination, unclassifiedImportDirectory } from '../domain/library-organization';
 import { buildTimedSubtitleSegments, mergeTranslations, parseSessionJson } from '../domain/session-parser';
 import { DEFAULT_SUBTITLE_COLOR, normalizeSubtitleColor } from '../domain/subtitle-colors';
-import { isCleanTranslation } from '../domain/subtitle-integrity';
+import { isCleanTranslation, translationQualityReport } from '../domain/subtitle-integrity';
 import { AUTO_SUBTITLE_FONT_SIZE, normalizeSubtitleFontSize, stepSubtitleFontSize, subtitleFontCss } from '../domain/subtitle-typography';
 import { anchoredScrollTop, centeredScrollTop, findActiveIndex } from '../domain/timeline';
 import { nextSmoothScrollPosition } from '../domain/scroll-motion';
@@ -1503,6 +1503,17 @@ export function App() {
           : null,
       );
 
+      const quality = translationQualityReport(result.segments.map((segment) => ({ ...segment, translation: segment.translation ?? '' })));
+      console.info('[Mo Reader] Traducción lista:', {
+        sesión: session.name,
+        líneas: quality.total,
+        largas: quality.long,
+        rápidas: quality.fast,
+        sinTraducir: quality.untranslated,
+        peorCaracteresPorSegundo: quality.worstCharactersPerSecond,
+      });
+      if (quality.untranslated > 0) console.warn(`[Mo Reader] ${quality.untranslated} línea(s) quedaron sin texto en español.`);
+      if (quality.fast > 0) console.warn(`[Mo Reader] ${quality.fast} línea(s) superan 22 caracteres por segundo (máx. ${quality.worstCharactersPerSecond}).`);
       await saveSessionTranslation(session.id, result);
       await clearSessionTranslationJob(session.id).catch((reason) => console.warn('[Mo Reader] No se pudo limpiar el trabajo de traducción.', reason));
       setTranslationResumeProgress(null);

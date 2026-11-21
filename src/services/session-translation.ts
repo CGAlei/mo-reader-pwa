@@ -120,11 +120,12 @@ export async function translateSessionSegments(
         {
           role: 'system',
           content: [
-            'Eres traductor profesional de chino mandarín a español neutro.',
+            'Eres traductor profesional de chino mandarín a español neutro para subtítulos de karaoke.',
             'Devuelve únicamente JSON con el formato {"translations":{"ID 0":"..."}}.',
-            'Traduce cada línea completa.',
-            'No escribas ningún carácter chino: si un término no tiene equivalente directo, traduce su significado de forma natural en español.',
-            repair ? 'La respuesta anterior contenía caracteres chinos. Reescribe TODAS las líneas en español, sin un solo carácter chino.' : '',
+            'Traduce cada línea completa, de forma natural y breve: es un subtítulo, no una explicación.',
+            'No añadas glosas ni notas; si un término no tiene equivalente directo, resuélvelo en una o dos palabras en español.',
+            'No escribas caracteres chinos salvo que sea imprescindible.',
+            repair ? 'La respuesta anterior no era una traducción en español o dejó texto sin traducir. Reescribe TODAS las líneas en español, breves y completas.' : '',
           ].filter(Boolean).join(' '),
         },
         { role: 'user', content: `Líneas a traducir:\n${lines}` },
