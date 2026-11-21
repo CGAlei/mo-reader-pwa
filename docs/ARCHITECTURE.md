@@ -10,6 +10,9 @@ La PWA usa File System Access API cuando está disponible. Guarda el handle y un
 índice ligero de rutas en IndexedDB. El escáner empareja audio y JSON por nombre
 base; el audio se abre solo al seleccionar una sesión.
 
+Base de conocimiento operativa (OAuth de Google Drive, errores, subida y
+lanzador de Omarchy): [AI_KNOWLEDGE_BASE.md](AI_KNOWLEDGE_BASE.md).
+
 Las llamadas de IA son enriquecimiento opcional. La lectura, reproducción,
 progreso y SRS se mantienen locales.
 

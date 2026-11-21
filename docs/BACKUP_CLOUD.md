@@ -193,3 +193,11 @@ servidor ni acceso al disco. `vite preview` solo entrega archivos estáticos, as
 que no puede escribir en `~/outbox`. Además, rclone en el escritorio no daría
 restauración automática en Android. La integración con Drive dentro de la app
 funciona igual en ambos dispositivos sin depender de este equipo.
+
+## Para mantenedores y agentes
+
+La base de conocimiento técnica —flujo OAuth, API de Drive, playbook de errores,
+retención y lanzador de Omarchy— está en
+[AI_KNOWLEDGE_BASE.md](AI_KNOWLEDGE_BASE.md). Consúltala antes de modificar
+`src/services/drive-*.ts`, `src/components/DriveBackupPanel.tsx` o
+`scripts/mo-reader-web`.

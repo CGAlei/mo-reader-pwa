@@ -115,6 +115,7 @@ Tema/Importado/Nombre de sesión/
 
 - [Instalación](docs/INSTALLATION.md)
 - [Backup en Google Drive](docs/BACKUP_CLOUD.md)
+- [Base de conocimiento para agentes](docs/AI_KNOWLEDGE_BASE.md)
 - [Acceso directo en el menú](docs/DESKTOP_SHORTCUT.md)
 - [Manual de uso](docs/USER_MANUAL.md)
 - [Funciones y límites](docs/FEATURES.md)
