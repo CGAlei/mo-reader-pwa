@@ -3,7 +3,7 @@ import type { SubtitleSegment } from '../domain/models';
 import { isRecord, nonEmptyString } from '../domain/guards';
 import { timedFetch } from './request-safety';
 import { nonReasoningCompletion } from './openrouter-request';
-import { assertTranslationsClean, clearDirtyTranslations, hanziLineNumbers, isCleanTranslation, sanitizeQuotedHanzi } from '../domain/subtitle-integrity';
+import { assertTranslationsClean, clearDirtyTranslations, hanziLineNumbers, isCleanTranslation, sanitizeQuotedHanzi, seedTranslations } from '../domain/subtitle-integrity';
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
 
 const API_BASE = 'https://openrouter.ai/api/v1';
@@ -85,6 +85,7 @@ export async function translateSessionSegments(
   onProgress?: (completed: number, total: number) => void,
   jobKey?: string,
   signal?: AbortSignal,
+  seed?: SessionTranslationResult | null,
 ): Promise<SessionTranslationResult> {
   if (!apiKey.trim()) throw new Error('Configura primero la API key de OpenRouter.');
   const models = [...new Set([
@@ -96,10 +97,11 @@ export async function translateSessionSegments(
   if (!models.length) throw new Error('Configura primero un modelo de traducción.');
   const signature = segmentSignature(segments);
   const saved = jobKey ? await readJob(jobKey) : null;
+  const base = segments.map((segment) => ({ start: segment.start, end: segment.end, text: segment.text, translation: '' }));
   const output = saved?.signature === signature
     // Las líneas con hanzi de un trabajo anterior se consideran pendientes.
     ? clearDirtyTranslations(saved.segments.map((segment) => ({ ...segment })))
-    : segments.map((segment) => ({ start: segment.start, end: segment.end, text: segment.text, translation: '' }));
+    : seedTranslations(base, seed?.segments ?? null);
   const batchSize = 12;
   const offsets = Array.from({ length: Math.ceil(segments.length / batchSize) }, (_, index) => index * batchSize)
     .filter((offset) => output.slice(offset, offset + batchSize).some((segment) => !segment.translation));

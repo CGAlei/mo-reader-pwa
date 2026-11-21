@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assertTranslationsClean,
   clearDirtyTranslations,
+  seedTranslations,
   dirtyTranslationIndexes,
   hanziLineNumbers,
   hasHanzi,
@@ -39,6 +40,21 @@ describe('integridad de traducciones', () => {
     ]);
     expect(recovered[0].translation).toBe('Los adultos que viven de sus padres.');
     expect(recovered[1].translation).toBe('');
+  });
+
+  it('siembra traducciones limpias y deja pendientes las sucias', () => {
+    const seeded = seedTranslations(
+      [
+        { start: 0, text: '甲', translation: '' },
+        { start: 2, text: '乙', translation: '' },
+        { start: 4, text: '丙', translation: '' },
+      ],
+      [
+        { start: 0, text: '甲', translation: 'Uno.' },
+        { start: 2, text: '乙', translation: 'Dos 乙.' },
+      ],
+    );
+    expect(seeded.map((segment) => segment.translation)).toEqual(['Uno.', '', '']);
   });
 
   it('enumera líneas no válidas sin dejar pasar nada', () => {

@@ -1440,9 +1440,12 @@ export function App() {
     }
   }
 
-  async function generateActiveSessionTranslation() {
-    const session = activeSession;
-    if (!session || !parsed) return;
+  // `override` permite reparar la traducción que se acaba de cargar aunque el
+  // estado de React todavía no la refleje (el aviso se pulsa antes de re-render).
+  async function generateActiveSessionTranslation(override?: { session: ReaderSession; parsed: ParsedSession }) {
+    const session = override?.session ?? activeSession;
+    const activeParsed = override?.parsed ?? parsed;
+    if (!session || !activeParsed) return;
 
     if (translationAbortRef.current && !translationAbortRef.current.signal.aborted) {
       console.warn('[Mo Reader] Ya hay una traducción en curso.');
@@ -1476,7 +1479,7 @@ export function App() {
       translationAbortRef.current = controller;
       setTranslationStatus('Generando traducción…');
 
-      const timedSegments = buildTimedSubtitleSegments(parsed.words);
+      const timedSegments = buildTimedSubtitleSegments(activeParsed.words);
       if (!timedSegments.length) throw new Error('La sesión no tiene palabras con tiempos para traducir.');
       const result = await translateSessionSegments(
         timedSegments,
@@ -1485,6 +1488,9 @@ export function App() {
         (done, total) => setTranslationStatus(`Traduciendo ${done} de ${total} segmentos…`),
         session.id,
         controller.signal,
+        activeParsed.segments.some((segment) => segment.translation)
+          ? { language: 'es', model: '', segments: activeParsed.segments.map((segment) => ({ start: segment.start, end: segment.end, text: segment.text, translation: segment.translation ?? '' })) }
+          : null,
       );
 
       await saveSessionTranslation(session.id, result);
@@ -1510,14 +1516,14 @@ export function App() {
           setTranslationNotice({ message: 'Traducción guardada en la carpeta de la sesión.', action: { label: 'Descargar copia', run: download } });
         } catch (reason) {
           console.warn('[Mo Reader] No se pudo escribir el .es.json en la carpeta; queda guardada en el dispositivo.', reason);
-          applyLocalTranslation(session, result);
+          applyLocalTranslation(session, result, activeParsed);
           setTranslationNotice({
             message: 'No se pudo escribir en la carpeta; la traducción quedó guardada en este dispositivo.',
             action: { label: 'Descargar .es.json', run: download },
           });
         }
       } else {
-        applyLocalTranslation(session, result);
+        applyLocalTranslation(session, result, activeParsed);
         setTranslationNotice({
           message: isFolderWritable() ? 'Traducción guardada en este dispositivo.' : 'Este navegador no puede escribir en carpetas: la traducción quedó guardada en el dispositivo.',
           action: { label: 'Descargar .es.json', run: download },
@@ -1536,8 +1542,8 @@ export function App() {
     }
   }
 
-  function applyLocalTranslation(session: ReaderSession, result: SessionTranslationResult): void {
-    const current = parsedSessionCacheRef.current.get(session.id) ?? parsed;
+  function applyLocalTranslation(session: ReaderSession, result: SessionTranslationResult, fallbackParsed?: ParsedSession): void {
+    const current = parsedSessionCacheRef.current.get(session.id) ?? fallbackParsed ?? parsed;
     if (!current) return;
     const base = current.segments.length ? current.segments : buildTimedSubtitleSegments(current.words);
     const merged: ParsedSession = { ...current, segments: mergeTranslations(base, result) };
@@ -1625,15 +1631,16 @@ export function App() {
           }
         }
         if (requestId !== sessionLoadRequestRef.current) return;
+        const loadedParsed: ParsedSession = { ...base, segments, warnings };
         const dirtyTranslations = segments.filter((segment) => segment.translation && !isCleanTranslation(segment.translation, segment.text)).length;
         if (dirtyTranslations > 0) {
           console.warn(`[Mo Reader] La traducción guardada tiene ${dirtyTranslations} línea(s) con caracteres chinos.`);
           setTranslationNotice({
             message: `La traducción guardada incluye ${dirtyTranslations} línea(s) con texto chino. Vuelve a traducirla para corregirlas.`,
-            action: { label: 'Reparar traducción', run: () => void generateActiveSessionTranslation() },
+            action: { label: 'Reparar traducción', run: () => void generateActiveSessionTranslation({ session, parsed: loadedParsed }) },
           });
         }
-        nextParsed = { ...base, segments, warnings };
+        nextParsed = loadedParsed;
         parsedSessionCacheRef.current.set(session.id, nextParsed);
         if (parsedSessionCacheRef.current.size > 3) {
           const oldest = parsedSessionCacheRef.current.keys().next().value;
