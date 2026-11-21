@@ -7,13 +7,30 @@ import { DATABASE_STORES, openMoReaderDatabase } from './database';
 
 const API_BASE = 'https://openrouter.ai/api/v1';
 
+/** Error que no debe reintentarse con otro modelo ni con lotes menores. */
+class FatalTranslationError extends Error {}
+
 export interface SessionTranslationResult {
   language: 'es';
   segments: Array<Pick<SubtitleSegment, 'start' | 'end' | 'text'> & { translation: string }>;
   model: string;
 }
 
-function hasChinese(value: string): boolean { return /[\u3400-\u9fff]/.test(value); }
+export function hasChinese(value: string): boolean { return /[\u3400-\u9fff]/.test(value); }
+
+/**
+ * Una traducción válida puede citar un nombre chino («啃老»), pero no debe ser
+ * chino sin traducir. Exigimos que aparezca texto latino.
+ */
+export function looksUntranslated(value: string): boolean {
+  if (!hasChinese(value)) return false;
+  return !/[a-záéíóúüñ]/i.test(value);
+}
+
+/** Presupuesto de tokens proporcional al lote para evitar JSON truncado. */
+export function batchTokenBudget(batchLength: number): number {
+  return Math.min(4000, Math.max(1200, 900 + 180 * Math.max(1, batchLength)));
+}
 
 interface TranslationJob {
   version: 1;
@@ -96,58 +113,77 @@ export async function translateSessionSegments(
   let completed = output.filter((segment) => segment.translation).length;
   let saveQueue = Promise.resolve();
   onProgress?.(completed, segments.length);
-  const translateBatch = async (offset: number): Promise<void> => {
-    if (signal?.aborted) throw new DOMException('Traducción cancelada.', 'AbortError');
-    const batch = segments.slice(offset, offset + batchSize);
+  const failureDetails: string[] = [];
+
+  const requestTranslation = async (batch: readonly (typeof output)[number][], model: string): Promise<string[]> => {
     const lines = batch.map((segment, index) => `ID ${index}: ${segment.text}`).join('\n');
-    let translated = false;
-    let fatalError: Error | null = null;
+    const response = await timedFetch(`${API_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
+      body: JSON.stringify({ model, messages: [
+        { role: 'system', content: 'Eres traductor profesional de chino mandarín a español neutro. Devuelve únicamente JSON con el formato {"translations":{"ID 0":"..."}}. Traduce cada línea completa y no conserves chino salvo nombres propios.' },
+        { role: 'user', content: `Líneas a traducir:\n${lines}` },
+      ], temperature: 0.1, ...nonReasoningCompletion(batchTokenBudget(batch.length)) }),
+    }, { signal });
+    if (response.status === 401) throw new FatalTranslationError('OpenRouter rechazó la API key (401). Revisa o vuelve a guardar la clave en Ajustes de IA y prueba la conexión.');
+    if (response.status === 402) throw new FatalTranslationError('OpenRouter no tiene saldo disponible para esta clave (402).');
+    if (response.status === 429) throw new Error(`${model}: límite de peticiones (429).`);
+    if (!response.ok) throw new Error(`${model}: HTTP ${response.status}.`);
+    const payload = await response.json() as unknown;
+    if (!isRecord(payload) || !Array.isArray(payload.choices) || !isRecord(payload.choices[0])) throw new Error(`${model}: respuesta sin choices.`);
+    const choice = payload.choices[0];
+    if (nonEmptyString(choice.finish_reason) === 'length') throw new Error(`${model}: respuesta truncada por límite de tokens.`);
+    const content = isRecord(choice.message) ? nonEmptyString(choice.message.content) : null;
+    if (!content) throw new Error(`${model}: respuesta vacía.`);
+    let parsed: unknown;
+    try { parsed = JSON.parse(content.replace(/```json|```/gi, '').trim()); } catch { throw new Error(`${model}: JSON inválido.`); }
+    const translations = isRecord(parsed) && isRecord(parsed.translations) ? parsed.translations : null;
+    if (!translations) throw new Error(`${model}: falta el objeto "translations".`);
+    const values = batch.map((_segment, index) => nonEmptyString(translations[`ID ${index}`]) ?? '');
+    if (values.some((value) => !value)) throw new Error(`${model}: faltan líneas traducidas.`);
+    if (values.some(looksUntranslated)) throw new Error(`${model}: devolvió chino sin traducir.`);
+    return values;
+  };
+
+  const translateRange = async (start: number, end: number): Promise<void> => {
+    if (signal?.aborted) throw new DOMException('Traducción cancelada.', 'AbortError');
+    const batch = output.slice(start, end);
+    if (!batch.some((segment) => !segment.translation)) return;
+    let lastError: Error | null = null;
     for (const model of models) {
       try {
-        const response = await timedFetch(`${API_BASE}/chat/completions`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
-          body: JSON.stringify({ model, messages: [
-            { role: 'system', content: 'Eres traductor profesional de chino mandarín a español neutro. Devuelve únicamente JSON con el formato {"translations":{"ID 0":"..."}}. Traduce cada línea completa y no conserves chino salvo nombres propios.' },
-            { role: 'user', content: `Líneas a traducir:\n${lines}` },
-          ], temperature: 0.1, ...nonReasoningCompletion(1800) }), signal,
-        });
-        if (response.status === 401) { fatalError = new Error('OpenRouter rechazó la API key (401). Revisa o vuelve a guardar la clave en Ajustes de IA y prueba la conexión.'); break; }
-        if (response.status === 402) { fatalError = new Error('OpenRouter no tiene saldo disponible para esta clave (402).'); break; }
-        if (response.status === 429) continue;
-        if (!response.ok) continue;
-        const payload = await response.json() as unknown;
-        const content = isRecord(payload) && Array.isArray(payload.choices) && isRecord(payload.choices[0]) && isRecord(payload.choices[0].message)
-          ? nonEmptyString(payload.choices[0].message.content) : null;
-        if (!content) continue;
-        let parsed: unknown;
-        try { parsed = JSON.parse(content.replace(/```json|```/gi, '').trim()); } catch { continue; }
-        const translations = isRecord(parsed) && isRecord(parsed.translations) ? parsed.translations : null;
-        if (!translations) continue;
-        const values = batch.map((_segment, index) => nonEmptyString(translations[`ID ${index}`]) ?? '');
-        if (values.some((value) => !value || hasChinese(value))) continue;
-        values.forEach((value, index) => { output[offset + index].translation = value; });
-        translated = true;
-        break;
+        const values = await requestTranslation(batch, model);
+        values.forEach((value, index) => { output[start + index].translation = value; });
+        completed += batch.length;
+        if (jobKey) {
+          const snapshot: TranslationJob = { version: 1, key: jobKey, signature, segments: output.map((segment) => ({ ...segment })), updatedAt: new Date().toISOString() };
+          saveQueue = saveQueue.then(() => writeJob(snapshot));
+          await saveQueue;
+        }
+        onProgress?.(Math.min(completed, segments.length), segments.length);
+        return;
       } catch (reason) {
         if (signal?.aborted) throw reason;
-        /* prueba el siguiente modelo configurado */
+        if (reason instanceof FatalTranslationError) throw reason;
+        lastError = reason instanceof Error ? reason : new Error(String(reason));
+        if (failureDetails.length < 12) failureDetails.push(lastError.message);
       }
     }
-    if (fatalError) throw fatalError;
-    if (!translated) throw new Error(`No se pudo traducir el lote ${offset + 1}-${offset + batch.length}.`);
-    completed += batch.length;
-    if (jobKey) {
-      const snapshot: TranslationJob = { version: 1, key: jobKey, signature, segments: output.map((segment) => ({ ...segment })), updatedAt: new Date().toISOString() };
-      saveQueue = saveQueue.then(() => writeJob(snapshot));
-      await saveQueue;
+    // Un lote grande puede truncarse o exceder el contexto: se parte por la mitad
+    // y se reintenta, hasta llegar a una sola línea.
+    if (end - start > 1) {
+      const middle = start + Math.ceil((end - start) / 2);
+      await translateRange(start, middle);
+      await translateRange(middle, end);
+      return;
     }
-    onProgress?.(Math.min(completed, segments.length), segments.length);
+    throw new Error(`No se pudo traducir el lote ${start + 1}-${end}${lastError ? `: ${lastError.message}` : '.'}`);
   };
+
   const workers = Array.from({ length: Math.min(3, offsets.length) }, async () => {
     while (cursor < offsets.length) {
       const offset = offsets[cursor++];
-      await translateBatch(offset);
+      await translateRange(offset, Math.min(offset + batchSize, segments.length));
     }
   });
   await Promise.all(workers);
