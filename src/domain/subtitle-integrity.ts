@@ -1,41 +1,22 @@
 const HANZI = /[\u3400-\u9fff]/;
 const LATIN = /[a-záéíóúüñ]/i;
 /** Términos entrecomillados («…», “…”, "...", 「…」, 『…』) que contienen hanzi. */
-const QUOTED_HANZI = /[«“"「『][^»”"」』]*[\u3400-\u9fff][^»”"」』]*[»”"」』]/g;
 
 export function hasHanzi(value: string): boolean {
   return HANZI.test(value);
 }
 
 /**
- * Una traducción válida está vacía de hanzi, contiene texto latino y no es
- * simplemente el original sin traducir.
+ * Traducción aceptable: contiene español, no está vacía y no es el original.
+ * Se admiten términos chinos difíciles de traducir (p. ej. «nuevo啃老»),
+ * que es el comportamiento que produjo los archivos válidos.
  */
 export function isCleanTranslation(value: string, source?: string): boolean {
   const text = value.trim();
   if (!text) return false;
-  if (hasHanzi(text)) return false;
   if (!LATIN.test(text)) return false;
   if (source !== undefined && text === source.trim()) return false;
   return true;
-}
-
-/**
- * Elimina términos chinos entrecomillados («…啃老…», “…”), que es la forma
- * habitual en que un modelo deja sin traducir un concepto cultural.
- * Devuelve null si el texto sigue contaminado o queda sin sentido.
- */
-export function sanitizeQuotedHanzi(value: string): string | null {
-  if (!hasHanzi(value)) return value.trim();
-  let text = value.replace(QUOTED_HANZI, ' ');
-  if (hasHanzi(text)) return null;
-  text = text
-    .replace(/\s+([,.;:!?])/g, '$1')
-    .replace(/\(\s*\)|\[\s*\]/g, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-  if (!LATIN.test(text)) return null;
-  return text;
 }
 
 /** Índices de las líneas que no cumplen el contrato de traducción. */

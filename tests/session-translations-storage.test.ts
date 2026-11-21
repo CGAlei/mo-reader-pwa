@@ -33,13 +33,21 @@ describe('traducción guardada en el dispositivo', () => {
 });
 
 describe('guardia de integridad al guardar', () => {
-  it('rechaza guardar una traducción con caracteres chinos', async () => {
-    const dirty: SessionTranslationResult = {
+  it('acepta términos chinos acompañados de español y rechaza líneas sin traducir', async () => {
+    const withTerm: SessionTranslationResult = {
       language: 'es',
       model: 'deepseek/deepseek-v4.1-flash',
       segments: [{ start: 0, end: 2, text: '新型啃老', translation: 'El nuevo "nuevo啃老" sigue creciendo.' }],
     };
-    await expect(saveSessionTranslation('sesion-sucia', dirty)).rejects.toThrow(/no válidas/);
+    await saveSessionTranslation('sesion-termino', withTerm);
+    expect((await loadSessionTranslation('sesion-termino'))?.segments[0].translation).toContain('nuevo啃老');
+
+    const untranslated: SessionTranslationResult = {
+      language: 'es',
+      model: 'deepseek/deepseek-v4.1-flash',
+      segments: [{ start: 0, end: 2, text: '新型啃老', translation: '新型啃老' }],
+    };
+    await expect(saveSessionTranslation('sesion-sucia', untranslated)).rejects.toThrow(/no válidas/);
     expect(await loadSessionTranslation('sesion-sucia')).toBeNull();
   });
 });

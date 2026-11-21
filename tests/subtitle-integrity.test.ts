@@ -7,7 +7,6 @@ import {
   hanziLineNumbers,
   hasHanzi,
   isCleanTranslation,
-  sanitizeQuotedHanzi,
 } from '../src/domain/subtitle-integrity';
 
 describe('integridad de traducciones', () => {
@@ -25,21 +24,21 @@ describe('integridad de traducciones', () => {
     expect(isCleanTranslation('Viven de sus padres.', 'Viven de sus padres.')).toBe(false);
   });
 
-  it('sanea términos chinos entrecomillados conservando la frase', () => {
-    expect(sanitizeQuotedHanzi('Se llama "nuevo啃老".')).toBe('Se llama.');
-    expect(sanitizeQuotedHanzi('El fenómeno «新型啃老» describe a adultos que viven de sus padres.'))
-      .toBe('El fenómeno describe a adultos que viven de sus padres.');
-    expect(sanitizeQuotedHanzi('正常文本')).toBeNull();
-    expect(sanitizeQuotedHanzi('«啃老»')).toBeNull();
+  it('acepta términos chinos cuando la línea está traducida', () => {
+    expect(isCleanTranslation('Se llama "nuevo啃老".')).toBe(true);
+    expect(isCleanTranslation('El fenómeno «新型啃老» describe a adultos que viven de sus padres.')).toBe(true);
+    expect(isCleanTranslation('「啃老」')).toBe(false);
   });
 
-  it('marca como pendientes las traducciones contaminadas al reanudar', () => {
+  it('marca como pendientes solo las líneas sin traducir al reanudar', () => {
     const recovered = clearDirtyTranslations([
       { text: '啃老', translation: 'Los adultos que viven de sus padres.' },
       { text: '新型啃老', translation: 'El nuevo "nuevo啃老" crece.' },
+      { text: '啃老', translation: '啃老' },
     ]);
     expect(recovered[0].translation).toBe('Los adultos que viven de sus padres.');
-    expect(recovered[1].translation).toBe('');
+    expect(recovered[1].translation).toBe('El nuevo "nuevo啃老" crece.');
+    expect(recovered[2].translation).toBe('');
   });
 
   it('siembra traducciones limpias y deja pendientes las sucias', () => {
@@ -52,16 +51,17 @@ describe('integridad de traducciones', () => {
       [
         { start: 0, text: '甲', translation: 'Uno.' },
         { start: 2, text: '乙', translation: 'Dos 乙.' },
+        { start: 4, text: '丙', translation: '丙' },
       ],
     );
-    expect(seeded.map((segment) => segment.translation)).toEqual(['Uno.', '', '']);
+    expect(seeded.map((segment) => segment.translation)).toEqual(['Uno.', 'Dos 乙.', '']);
   });
 
-  it('enumera líneas no válidas sin dejar pasar nada', () => {
-    const values = ['Válida.', 'Con 啃老 dentro.', 'Otra válida.'];
-    expect(dirtyTranslationIndexes(values)).toEqual([1]);
-    expect(hanziLineNumbers(values)).toEqual([2]);
-    expect(() => assertTranslationsClean(values)).toThrow(/2/);
-    expect(() => assertTranslationsClean(['Válida.'])).not.toThrow();
+  it('enumera líneas sin traducir sin dejar pasar nada', () => {
+    const values = ['Válida.', 'Con 啃老 dentro.', '啃老'];
+    expect(dirtyTranslationIndexes(values)).toEqual([2]);
+    expect(hanziLineNumbers(values)).toEqual([2, 3]);
+    expect(() => assertTranslationsClean(values)).toThrow(/3/);
+    expect(() => assertTranslationsClean(['Válida.', 'El término «啃老» citado.'])).not.toThrow();
   });
 });

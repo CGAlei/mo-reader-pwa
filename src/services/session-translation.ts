@@ -3,7 +3,7 @@ import type { SubtitleSegment } from '../domain/models';
 import { isRecord, nonEmptyString } from '../domain/guards';
 import { timedFetch } from './request-safety';
 import { nonReasoningCompletion } from './openrouter-request';
-import { assertTranslationsClean, clearDirtyTranslations, hanziLineNumbers, isCleanTranslation, sanitizeQuotedHanzi, seedTranslations } from '../domain/subtitle-integrity';
+import { assertTranslationsClean, clearDirtyTranslations, isCleanTranslation, seedTranslations } from '../domain/subtitle-integrity';
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
 
 const API_BASE = 'https://openrouter.ai/api/v1';
@@ -146,14 +146,9 @@ export async function translateSessionSegments(
     if (!translations) throw new Error(`${model}: falta el objeto "translations".`);
     const values = batch.map((_segment, index) => nonEmptyString(translations[`ID ${index}`]) ?? '');
     if (values.some((value) => !value)) throw new Error(`${model}: faltan líneas traducidas.`);
-    // Saneado determinista: elimina términos chinos entrecomillados.
-    const cleaned = values.map((value, index) => isCleanTranslation(value, batch[index].text) ? value : sanitizeQuotedHanzi(value));
-    if (cleaned.every((value, index) => value !== null && isCleanTranslation(value, batch[index].text))) {
-      return cleaned as string[];
-    }
-    const dirtyLines = hanziLineNumbers(values);
-    if (dirtyLines.length) throw new ChineseTextError(`${model}: la traducción contiene caracteres chinos (líneas ${dirtyLines.join(', ')}).`);
-    throw new Error(`${model}: líneas sin traducir o idénticas al original.`);
+    const dirty = values.flatMap((value, index) => isCleanTranslation(value, batch[index].text) ? [] : [index + 1]);
+    if (dirty.length) throw new ChineseTextError(`${model}: líneas sin traducir o idénticas al original (${dirty.join(', ')}).`);
+    return values;
   };
 
   const translateRange = async (start: number, end: number): Promise<void> => {
