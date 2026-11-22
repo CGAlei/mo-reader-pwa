@@ -179,6 +179,24 @@ describe('búsqueda de oraciones en las sesiones cargadas', () => {
     expect(result.errors).toEqual([]);
   });
 
+  it('guarda la sesión y los límites de audio de la oración', async () => {
+    const word = '测试九';
+    const session = makeSession('busqueda-9', 'Sesión audio', {
+      word_segments: [
+        { word, start: 10, end: 10.5 },
+        { word: '。', start: 10.5, end: 10.6 },
+      ],
+      segments: [{ start: 10, end: 10.6, text: `${word}。` }],
+    });
+
+    const result = await searchSessionsForWord({ word, sessions: [session], libraryId: 'biblioteca-test' });
+    const source = result.references[0].sources[0];
+
+    expect(source.sessionId).toBe('busqueda-9');
+    expect(source.audioStart).toBeCloseTo(9.85, 5);
+    expect(source.audioEnd).toBeCloseTo(10.9, 5);
+  });
+
   it('guarda la caché de oraciones para la siguiente búsqueda', async () => {
     const word = '测试七';
     const session = makeSession('busqueda-7', 'Sesión caché', transcriptWithWord(word));

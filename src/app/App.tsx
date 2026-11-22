@@ -195,6 +195,8 @@ export function App() {
   const referenceClipAudioRef = useRef<HTMLAudioElement | null>(null);
   const referenceClipTimerRef = useRef<number | null>(null);
   const referenceClipListenerRef = useRef<(() => void) | null>(null);
+  const referenceClipSourceUrlRef = useRef<string | null>(null);
+  const referencePlaybackTokenRef = useRef(0);
   const referenceTtsAudioRef = useRef<HTMLAudioElement | null>(null);
   const referenceTtsUrlRef = useRef<string | null>(null);
   const tutorAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -228,6 +230,7 @@ export function App() {
   const [restoredDictionary, setRestoredDictionary] = useState<DictionaryIndex>(new Map());
   const [dictionary, setDictionary] = useState<DictionaryIndex>(new Map());
   const [activeSession, setActiveSession] = useState<ReaderSession | null>(null);
+  const activeSessionRef = useRef<ReaderSession | null>(null);
   const [parsed, setParsed] = useState<ParsedSession | null>(null);
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
   const [libraryOpen, setLibraryOpen] = useState(true);
@@ -713,6 +716,7 @@ export function App() {
   }, [persistCurrentProgress, startAnimation, stopAnimation, stopTranscriptScroll, synchronizeKaraoke]);
 
   const stopReferencePlayback = useCallback(() => {
+    referencePlaybackTokenRef.current += 1;
     const audio = referenceClipAudioRef.current;
     if (audio) {
       if (referenceClipListenerRef.current) audio.removeEventListener('timeupdate', referenceClipListenerRef.current);
@@ -722,6 +726,10 @@ export function App() {
       referenceClipAudioRef.current = null;
     }
     referenceClipListenerRef.current = null;
+    if (referenceClipSourceUrlRef.current) {
+      URL.revokeObjectURL(referenceClipSourceUrlRef.current);
+      referenceClipSourceUrlRef.current = null;
+    }
     if (referenceClipTimerRef.current !== null) {
       window.clearTimeout(referenceClipTimerRef.current);
       referenceClipTimerRef.current = null;
@@ -1722,6 +1730,7 @@ export function App() {
         lastOpenedAt: new Date().toISOString(),
       });
       saveRecentSession(libraryIdRef.current, session.id);
+      activeSessionRef.current = { ...session, audio };
       setActiveSession({ ...session, audio });
       setParsed(nextParsed);
       if (transcript.file) {
@@ -1800,55 +1809,71 @@ export function App() {
     synchronizeKaraoke(audio.currentTime);
   }, [duration, synchronizeKaraoke]);
 
-  const playReferenceClip = useCallback((reference: SentenceReference) => {
+  const playReferenceClip = useCallback(async (reference: SentenceReference) => {
     const source = reference.sources.find((item) => availableSessionIds.has(item.sessionId));
-    const url = objectUrlRef.current;
-    if (!source || !url) return;
+    if (!source) return;
+    const sourceSession = sessions.find((session) => session.id === source.sessionId);
+    if (!sourceSession) return;
 
     audioRef.current?.pause();
     stopReferencePlayback();
-    const start = Math.max(0, source.audioStart ?? source.start - 0.15);
-    const end = Math.max(start + 0.2, source.audioEnd ?? source.end + 0.3);
-    const audio = new Audio(url);
-    audio.preload = 'auto';
-    referenceClipAudioRef.current = audio;
-    setPlayingReferenceId(reference.id);
+    const token = referencePlaybackTokenRef.current;
 
-    const finish = () => {
-      if (referenceClipAudioRef.current !== audio) return;
-      stopReferencePlayback();
-    };
-    const onTimeUpdate = () => {
-      if (audio.currentTime >= end - 0.02) finish();
-    };
-    referenceClipListenerRef.current = onTimeUpdate;
-    audio.addEventListener('timeupdate', onTimeUpdate);
-    audio.addEventListener('ended', finish, { once: true });
-    audio.addEventListener('error', finish, { once: true });
+    try {
+      const materialized = await materializeLibraryFile(sourceSession.audio);
+      if (referencePlaybackTokenRef.current !== token) return;
 
-    audio.addEventListener('playing', () => {
-      referenceClipTimerRef.current = window.setTimeout(finish, Math.max(250, (end - audio.currentTime) * 1000 + 120));
-    }, { once: true });
+      const url = URL.createObjectURL(materialized.file);
+      referenceClipSourceUrlRef.current = url;
+      const start = Math.max(0, source.audioStart ?? source.start - 0.15);
+      const end = Math.max(start + 0.2, source.audioEnd ?? source.end + 0.3);
+      const audio = new Audio(url);
+      audio.preload = 'auto';
+      referenceClipAudioRef.current = audio;
+      setPlayingReferenceId(reference.id);
 
-    const begin = () => {
-      audio.currentTime = start;
-      void audio.play().catch((reason: unknown) => {
-        console.warn('[Mo Reader] No se pudo reproducir la oración.', reason);
-        finish();
-      });
-    };
+      const finish = () => {
+        if (referenceClipAudioRef.current !== audio) return;
+        stopReferencePlayback();
+      };
+      const onTimeUpdate = () => {
+        if (audio.currentTime >= end - 0.02) finish();
+      };
+      referenceClipListenerRef.current = onTimeUpdate;
+      audio.addEventListener('timeupdate', onTimeUpdate);
+      audio.addEventListener('ended', finish, { once: true });
+      audio.addEventListener('error', finish, { once: true });
 
-    if (audio.readyState >= 1) begin();
-    else audio.addEventListener('loadedmetadata', begin, { once: true });
-  }, [availableSessionIds, stopReferencePlayback]);
+      audio.addEventListener('playing', () => {
+        referenceClipTimerRef.current = window.setTimeout(finish, Math.max(250, (end - audio.currentTime) * 1000 + 40));
+      }, { once: true });
+
+      const begin = () => {
+        audio.currentTime = start;
+        void audio.play().catch((reason: unknown) => {
+          console.warn('[Mo Reader] No se pudo reproducir la oración.', reason);
+          finish();
+        });
+      };
+
+      if (audio.readyState >= 1) begin();
+      else audio.addEventListener('loadedmetadata', begin, { once: true });
+    } catch (reason) {
+      if (referencePlaybackTokenRef.current !== token) return;
+      console.warn('[Mo Reader] No se pudo cargar el audio de la sesión de la oración.', reason);
+      setReferenceAudioError('No se pudo cargar el audio de la sesión de esta oración.');
+    }
+  }, [availableSessionIds, sessions, stopReferencePlayback]);
 
   const playReferenceTts = useCallback(async (reference: SentenceReference) => {
     const audioMeta = reference.audio;
     if (audioMeta.kind !== 'tts') return;
     audioRef.current?.pause();
     stopReferencePlayback();
+    const token = referencePlaybackTokenRef.current;
     try {
       const record = await loadReferenceAudio(audioMeta.key);
+      if (referencePlaybackTokenRef.current !== token) return;
       if (!record) {
         setReferenceAudioError('No se encontró el audio TTS guardado. Regénéralo.');
         return;
@@ -1881,17 +1906,34 @@ export function App() {
     playReferenceClip(reference);
   }, [playReferenceClip, playReferenceTts, playingReferenceId, stopReferencePlayback]);
 
-  const openReferenceInReader = useCallback((reference: SentenceReference) => {
+  const openReferenceInReader = useCallback(async (reference: SentenceReference) => {
     const source = reference.sources.find((item) => availableSessionIds.has(item.sessionId));
     if (!source) return;
+    const sourceSession = sessions.find((session) => session.id === source.sessionId);
+    if (!sourceSession) return;
+
     stopReferencePlayback();
     setScreen('reader');
     closeWordModal();
-    window.setTimeout(() => {
-      seekTo(source.start);
-      playSafely(audioRef.current);
-    }, 0);
-  }, [availableSessionIds, closeWordModal, seekTo, stopReferencePlayback]);
+
+    if (activeSessionRef.current?.id !== sourceSession.id) {
+      await loadSession(sourceSession);
+      if (activeSessionRef.current?.id !== sourceSession.id) return;
+    }
+
+    const seekWhenReady = (attempt = 0) => {
+      if (activeSessionRef.current?.id !== sourceSession.id) return;
+      const audio = audioRef.current;
+      if (!audio) return;
+      if (audio.readyState >= 1) {
+        seekTo(source.start);
+        playSafely(audio);
+        return;
+      }
+      if (attempt < 20) window.setTimeout(() => seekWhenReady(attempt + 1), 50);
+    };
+    window.setTimeout(() => seekWhenReady(), 0);
+  }, [availableSessionIds, closeWordModal, loadSession, seekTo, sessions, stopReferencePlayback]);
 
   function jumpWords(offset: number) {
     if (!parsed?.words.length) return;
