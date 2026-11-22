@@ -556,6 +556,10 @@ button.import-button { color: inherit; }
 .word-reference-meta { margin: 0; color: var(--mo-muted); font-size: 11.5px; line-height: 1.3; }
 .word-reference-open { min-height: 32px; padding: 0 10px; border: 1px solid var(--mo-border); border-radius: 10px; background: transparent; color: var(--mo-accent); cursor: pointer; font-size: 11.5px; white-space: nowrap; }
 .word-reference-open:hover, .word-reference-open:focus-visible { border-color: var(--mo-accent); background: color-mix(in srgb, var(--mo-accent) 8%, transparent); outline: none; }
+.word-reference-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.word-reference-tts { min-height: 32px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--mo-accent) 35%, var(--mo-border)); border-radius: 10px; background: color-mix(in srgb, var(--mo-accent) 8%, transparent); color: var(--mo-accent); cursor: pointer; font-size: 11.5px; white-space: nowrap; }
+.word-reference-tts:hover, .word-reference-tts:focus-visible { border-color: var(--mo-accent); background: color-mix(in srgb, var(--mo-accent) 14%, transparent); outline: none; }
+.word-reference-tts:disabled { cursor: default; opacity: 0.55; }
 .word-references-more { min-height: 44px; margin-top: 2px; padding: 0 16px; border: 1px solid var(--mo-accent); border-radius: 12px; background: color-mix(in srgb, var(--mo-accent) 12%, transparent); color: var(--mo-accent); cursor: pointer; font-size: 13px; }
 .word-references-empty { display: grid; max-width: 470px; margin: 0 auto; align-content: center; justify-items: center; gap: 22px; padding: 18px 6%; color: var(--mo-muted); font-family: Taipei, "Noto Sans CJK SC", sans-serif; font-size: 16px; line-height: 1.5; text-align: center; }
 .word-references-empty p { margin: 0; }

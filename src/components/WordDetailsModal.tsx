@@ -31,6 +31,9 @@ interface WordDetailsModalProps {
   referencesLibraryAvailable: boolean;
   availableSessionIds: ReadonlySet<string>;
   playingReferenceId: string | null;
+  referenceAudioStatus: Record<string, 'loading' | 'error'>;
+  referenceAudioError: string;
+  canGenerateReferenceAudio: boolean;
   tutorRecord: TutorExplanationRecord | null;
   tutorStatus: 'idle' | 'loading' | 'error';
   tutorError: string;
@@ -50,6 +53,7 @@ interface WordDetailsModalProps {
   onShowMoreReferences(): void;
   onPlayReference(reference: SentenceReference): void;
   onOpenReferenceInReader(reference: SentenceReference): void;
+  onGenerateReferenceAudio(reference: SentenceReference): void;
   onGenerateTutor(comparisonWords: string[], question: string): void;
   onTutorAudioAction(): void;
   onTutorImportAudio(file: File): void;
@@ -88,7 +92,7 @@ async function copyText(text: string): Promise<void> {
   area.remove();
 }
 
-export function WordDetailsModal({ entry, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, fontFamily, wordTtsPreference, wordTtsVoice, references, referencesStatus, referencesError, referencesProgress, referencesLimitReached, referencesVisibleCount, referencesLibraryAvailable, availableSessionIds, playingReferenceId, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onRequestReferences, onShowMoreReferences, onPlayReference, onOpenReferenceInReader, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
+export function WordDetailsModal({ entry, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, fontFamily, wordTtsPreference, wordTtsVoice, references, referencesStatus, referencesError, referencesProgress, referencesLimitReached, referencesVisibleCount, referencesLibraryAvailable, availableSessionIds, playingReferenceId, referenceAudioStatus, referenceAudioError, canGenerateReferenceAudio, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onRequestReferences, onShowMoreReferences, onPlayReference, onOpenReferenceInReader, onGenerateReferenceAudio, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
   const [view, setView] = useState<'dictionary' | 'insight' | 'references' | 'tutor'>('dictionary');
   const [ttsSelectorOpen, setTtsSelectorOpen] = useState(false);
   const [tutorComparison, setTutorComparison] = useState('');
@@ -198,22 +202,26 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
                 </div>
                 {referencesStatus === 'loading' && <p className="word-references-progress" role="status">{referencesProgress ? `Buscando en ${referencesProgress.done} de ${referencesProgress.total} sesiones…` : 'Buscando más oraciones…'}</p>}
                 {referencesStatus === 'error' && <p className="word-references-error" role="alert">{referencesError}</p>}
+                {referenceAudioError && <p className="word-references-error" role="alert">{referenceAudioError}</p>}
                 {referencesLimitReached && <p className="word-references-note">Se alcanzó el aviso de seguridad. Puedes seguir buscando con “Actualizar”.</p>}
                 {visibleReferences.map((reference) => {
                   const source = referenceSource(reference, availableSessionIds);
                   const available = reference.sources.some((item) => availableSessionIds.has(item.sessionId));
                   const occurrences = reference.occurrences[entry.hanzi] ?? 0;
                   const playing = playingReferenceId === reference.id;
+                  const tts = reference.audio.kind === 'tts';
+                  const audioBusy = referenceAudioStatus[reference.id] === 'loading';
+                  const canPlay = tts || available;
                   return (
                     <article className={playing ? 'word-reference playing' : 'word-reference'} key={reference.id}>
                       <button
                         className={playing ? 'word-reference-play active' : 'word-reference-play'}
                         type="button"
-                        disabled={!available}
+                        disabled={!canPlay}
                         onClick={() => onPlayReference(reference)}
-                        aria-label={available ? playing ? 'Detener la oración' : 'Reproducir la oración' : 'Sesión no disponible'}
+                        aria-label={canPlay ? playing ? 'Detener la oración' : 'Reproducir la oración' : 'Sesión no disponible'}
                       >
-                        {available ? `${playing ? 'Ⅱ' : '▶'} ${formatReferenceTime(source?.start ?? 0)}` : 'Sin audio'}
+                        {canPlay ? `${playing ? 'Ⅱ' : '▶'} ${tts ? 'Voz IA' : formatReferenceTime(source?.start ?? 0)}` : 'Sin audio'}
                       </button>
                       <div className="word-reference-main">
                         <p className="word-reference-text" lang="zh-CN">{highlightReferenceText(reference.text, entry.hanzi)}</p>
@@ -223,9 +231,20 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
                             {source?.sessionName ?? 'Sesión desconocida'}
                             {reference.sources.length > 1 ? ` · ${reference.sources.length} sesiones` : ''}
                             {occurrences > 1 ? ` · ×${occurrences}` : ''}
+                            {tts ? ' · Voz IA' : ''}
                             {!available ? ' · Sesión no disponible' : ''}
                           </p>
-                          {available && <button className="word-reference-open" type="button" onClick={() => onOpenReferenceInReader(reference)}>Ir al lector ↗</button>}
+                          <div className="word-reference-actions">
+                            {available && <button className="word-reference-open" type="button" onClick={() => onOpenReferenceInReader(reference)}>Ir al lector ↗</button>}
+                            <button
+                              className="word-reference-tts"
+                              type="button"
+                              disabled={audioBusy}
+                              onClick={() => canGenerateReferenceAudio ? onGenerateReferenceAudio(reference) : onOpenSettings()}
+                            >
+                              {audioBusy ? 'Generando…' : !canGenerateReferenceAudio ? 'Configurar voz' : tts ? 'Regenerar TTS' : '♪ TTS'}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </article>

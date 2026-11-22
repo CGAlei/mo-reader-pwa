@@ -4,6 +4,7 @@ import {
   isSentenceReference,
   mergeSentenceReferences,
   removeWordFromReference,
+  type SentenceAudio,
   type SentenceReference,
   type SentenceSource,
 } from '../domain/word-references';
@@ -122,6 +123,14 @@ export async function upsertReferenceForWord(
   const reference = createSentenceReference({ word, sentence, session, now });
   const [merged] = await mergeReferences([reference]);
   return merged ?? reference;
+}
+
+export async function updateReferenceAudio(referenceId: string, audio: SentenceAudio): Promise<SentenceReference | null> {
+  const current = await loadReference(referenceId);
+  if (!current) return null;
+  const updated: SentenceReference = { ...current, audio, updatedAt: new Date().toISOString() };
+  await saveReferences([updated]);
+  return updated;
 }
 
 export async function deleteReference(id: string): Promise<void> {
