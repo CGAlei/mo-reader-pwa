@@ -10,8 +10,9 @@
 - diccionario local y fichas léxicas;
 - Mis palabras, favoritos y SRS;
 - explicaciones contextuales locales;
+- oraciones de contexto por palabra, con audio original recortado o TTS permanente;
 - exportación de texto y prompts;
-- backup con audio generado;
+- backup con audio generado, oraciones y audios TTS;
 - recuperación de borradores y PWA instalable.
 
 ## Proveedores opcionales

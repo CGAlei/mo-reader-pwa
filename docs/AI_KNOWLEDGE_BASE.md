@@ -57,7 +57,7 @@ canonical_files:
   (ZIP temporal). Todo es **por origen**; cambiar host o puerto crea una base
   vacía.
 - **Backup**: ZIP generado en streaming con `fflate` (`src/services/backup-archive.ts`),
-  manifiesto JSON + audios. Esquema actual: **v15**.
+  manifiesto JSON + audios. Esquema actual: **v16**.
 - **Restauración**: `restoreEnrichmentBackup(file)` valida el manifiesto y
   **fusiona** con lo local; gana el dato más reciente. No es un reemplazo ciego.
 - **Nube (opcional)**: el ZIP se sube a **Mi unidad → Mo Reader** con OAuth
@@ -73,6 +73,13 @@ canonical_files:
 | `src/services/backup-archive.ts` | ZIP en streaming, sinks OPFS/Blob, lectura/importación de audios. |
 | `src/services/enrichment-backup.ts` | `createEnrichmentBackup`, `restoreEnrichmentBackup`, `verifyEnrichmentBackup`, manifiesto y fusión. |
 | `src/services/backup-status.ts` | `lastBackupAt` y contador de cambios sin respaldar. |
+| `src/domain/sentence-units.ts` | Reconstruye oraciones desde timestamps, normaliza, cuenta apariciones y calcula límites de audio. |
+| `src/domain/word-references.ts` | Modelo del banco de oraciones, fusión de fuentes y palabras. |
+| `src/services/session-reference-search.ts` | Búsqueda progresiva y cancelable en las sesiones cargadas. |
+| `src/services/word-references-storage.ts` | Banco persistente en IndexedDB, índice por palabra y fusión. |
+| `src/services/session-sentence-index.ts` | Caché de oraciones por sesión con firma de archivo. |
+| `src/services/reference-audio-generation.ts` | TTS de una oración, validación, SHA-256 y bloqueo por oración. |
+| `src/services/reference-audio-storage.ts` | Audios TTS y limpieza de huérfanos. |
 | `src/services/drive-auth.ts` | Ajustes OAuth, PKCE, canje, refresh, `driveFetch`, desconexión. |
 | `src/services/drive-backup.ts` | Carpeta de Drive, subida reanudable/multipart, listado, descarga, retención. |
 | `src/components/DriveBackupPanel.tsx` | UI de conexión, subida, lista y restauración desde la nube. |
@@ -140,6 +147,11 @@ Ajustes → Datos y backup
 ```
 
 - `createEnrichmentBackup` exige un diccionario completo (≥ 7 000 entradas).
+- v16 añade `sentences` al manifiesto, `word-references.json` al ZIP y
+  `reference-audio/<clave>.mp3`. La restauración fusiona por `id`, verifica
+  tamaño y SHA-256 de cada TTS y limpia la caché de oraciones por sesión.
+- El banco solo guarda oraciones de palabras consultadas. No se indexa toda la
+  biblioteca en el JSON.
 - Marca el backup como completo (`markBackupComplete`) al terminar el ZIP, antes
   de subirlo. Si la subida falla, el ZIP local sigue siendo válido.
 - En Android conviene **Subir backup ahora** para no llenar Descargas.

@@ -1,6 +1,8 @@
 # Plan de implementación — Banco de oraciones (“Oraciones”)
 
-> Estado: plan aprobado, pendiente de ejecución.
+> Estado: hitos 0–7 implementados. Pendiente el pulido final (hito 8) y las
+> mejoras P2 de la auditoría (hash más fuerte, extracción del hook, recorte por
+> silencio).
 > Fecha: 2026-11-22.
 > Reemplaza al botón **Combinaciones** de la ficha de palabra.
 > Documento de control: cada hito debe quedar cerrado con tests y build antes de

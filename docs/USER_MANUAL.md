@@ -18,6 +18,20 @@ Abre una sesión para usar karaoke, velocidad y subtítulos. Toca una palabra
 para guardarla en **Mis palabras**, marcarla como favorita o enviarla al repaso
 SRS. Las fichas nuevas de IA son provisionales hasta revisarlas.
 
+## Oraciones de contexto
+
+En la ficha de una palabra, el botón **Oraciones** busca frases donde aparece
+esa palabra en todas las sesiones cargadas. Los resultados se guardan en un
+banco local que sobrevive a cambiar de biblioteca.
+
+- La hora de cada tarjeta reproduce **solo esa oración**, dentro de la ficha.
+- **Ir al lector** abre la sesión de origen y salta al punto.
+- **♪ TTS** genera una voz con ElevenLabs (o Azure como respaldo) y reemplaza
+  el audio de sesión de esa oración de forma permanente.
+- Las oraciones y los audios TTS se incluyen en el backup v16.
+- Si una sesión ya no está disponible, la frase sigue visible y se puede
+  escuchar con TTS.
+
 ## Audio externo
 
 El audio externo no hereda el tema de la última sesión. Con la raíz `sessions`
@@ -42,5 +56,5 @@ recuperable, Mo Reader intenta reutilizarlo.
 
 ## Backups
 
-Exporta backups para conservar progreso, palabras, SRS, fichas, preferencias y
-audio generado. Las API keys no se incluyen.
+Exporta backups para conservar progreso, palabras, SRS, fichas, preferencias,
+audio generado, oraciones de contexto y audios TTS. Las API keys no se incluyen.
