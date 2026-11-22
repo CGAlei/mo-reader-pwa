@@ -1,7 +1,7 @@
 const DATABASE_NAME = 'mo-reader-pwa';
 // Bump this whenever a new object store is added so existing installations
 // receive the store during IndexedDB's upgrade transaction.
-const DATABASE_VERSION = 15;
+const DATABASE_VERSION = 16;
 
 export const DATABASE_STORES = {
   handles: 'handles',
@@ -24,6 +24,9 @@ export const DATABASE_STORES = {
   collocationActivity: 'collocation-activity',
   tutorExplanations: 'tutor-explanations',
   tutorAudio: 'tutor-audio',
+  wordReferences: 'word-references',
+  referenceAudio: 'reference-audio',
+  sessionSentenceIndex: 'session-sentence-index',
 } as const;
 
 export function openMoReaderDatabase(): Promise<IDBDatabase> {
@@ -35,6 +38,10 @@ export function openMoReaderDatabase(): Promise<IDBDatabase> {
       if (request.result.objectStoreNames.contains('generated-audio')) request.result.deleteObjectStore('generated-audio');
       for (const store of Object.values(DATABASE_STORES)) {
         if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store);
+      }
+      const references = request.transaction?.objectStore(DATABASE_STORES.wordReferences);
+      if (references && !references.indexNames.contains('words')) {
+        references.createIndex('words', 'words', { multiEntry: true });
       }
     };
     request.onblocked = () => {
