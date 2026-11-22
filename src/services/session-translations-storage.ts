@@ -1,6 +1,7 @@
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
 import { assertTranslationsClean } from '../domain/subtitle-integrity';
 import type { SessionTranslationResult } from './session-translation';
+import { deleteSessionSentenceIndex } from './session-sentence-index';
 
 export interface StoredSessionTranslation {
   version: 1;
@@ -42,6 +43,7 @@ export async function saveSessionTranslation(sessionId: string, result: SessionT
   } finally {
     database.close();
   }
+  await deleteSessionSentenceIndex(sessionId.trim());
 }
 
 export async function loadSessionTranslation(sessionId: string): Promise<SessionTranslationResult | null> {
@@ -69,4 +71,5 @@ export async function deleteSessionTranslation(sessionId: string): Promise<void>
   } finally {
     database.close();
   }
+  await deleteSessionSentenceIndex(sessionId.trim());
 }

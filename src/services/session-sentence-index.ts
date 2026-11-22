@@ -21,6 +21,18 @@ export function sessionFileSignature(file: Pick<File, 'size' | 'lastModified'>):
   return `${file.size}:${file.lastModified}`;
 }
 
+/**
+ * Firma de la caché de una sesión. Incluye la transcripción y, si existe, el
+ * archivo de traducción. Las traducciones guardadas en IndexedDB invalidan la
+ * caché al guardarse o borrarse.
+ */
+export function sessionSearchSignature(
+  transcript: Pick<File, 'size' | 'lastModified'>,
+  translation?: Pick<File, 'size' | 'lastModified'> | null,
+): string {
+  return `${sessionFileSignature(transcript)}:${translation ? sessionFileSignature(translation) : 'none'}`;
+}
+
 export function createSessionSentenceIndex(
   sessionId: string,
   signature: string,

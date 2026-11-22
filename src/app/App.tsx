@@ -63,6 +63,7 @@ import { loadStoredBackupDictionary } from '../services/dictionary-backup';
 import { clearGeneratedSessionDraft, loadGeneratedSessionDraft, saveAndVerifyGeneratedSessionDraft, saveGeneratedSessionDraft } from '../services/generated-session-drafts';
 import { clearSessionTranslationJob, getSessionTranslationJobProgress, translateSessionSegments, type SessionTranslationResult } from '../services/session-translation';
 import { deleteSessionTranslation, loadSessionTranslation, saveSessionTranslation } from '../services/session-translations-storage';
+import { createSessionSentenceIndex, saveSessionSentenceIndex, sessionSearchSignature } from '../services/session-sentence-index';
 import { validateUploadedSessionAudio } from '../services/audio-validation';
 import bundledLexiconText from '../assets/lexicon-core.v1.jsonl?raw';
 
@@ -1713,6 +1714,11 @@ export function App() {
       saveRecentSession(libraryIdRef.current, session.id);
       setActiveSession({ ...session, audio });
       setParsed(nextParsed);
+      if (transcript.file) {
+        const signature = sessionSearchSignature(transcript.file, translation?.file);
+        void saveSessionSentenceIndex(createSessionSentenceIndex(session.id, signature, nextParsed.words, nextParsed.segments))
+          .catch((reason: unknown) => console.warn('[Mo Reader] No se pudo preparar el índice de oraciones de la sesión.', reason));
+      }
       setExcerptSelectionMode(false);
       setExcerptSelectionStart(null);
       setExcerptSelectionEnd(null);
