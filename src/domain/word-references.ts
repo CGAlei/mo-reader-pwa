@@ -12,6 +12,10 @@ export interface SentenceSource {
   folderPath: string;
   start: number;
   end: number;
+  /** Inicio recortado con margen para reproducir solo la oración. */
+  audioStart?: number;
+  /** Fin recortado con margen para reproducir solo la oración. */
+  audioEnd?: number;
   lastSeenAt: string;
 }
 
@@ -71,6 +75,8 @@ export function createSentenceReference(input: CreateSentenceReferenceInput): Se
       ...input.session,
       start: input.sentence.start,
       end: input.sentence.end,
+      audioStart: input.sentence.audioStart,
+      audioEnd: input.sentence.audioEnd,
       lastSeenAt: now,
     }],
     audio: { kind: 'session' },
@@ -188,6 +194,8 @@ function isSentenceSource(value: unknown): value is SentenceSource {
     && typeof value.end === 'number'
     && Number.isFinite(value.end)
     && value.end >= value.start
+    && (value.audioStart === undefined || typeof value.audioStart === 'number' && Number.isFinite(value.audioStart))
+    && (value.audioEnd === undefined || typeof value.audioEnd === 'number' && Number.isFinite(value.audioEnd))
     && Boolean(nonEmptyString(value.lastSeenAt));
 }
 

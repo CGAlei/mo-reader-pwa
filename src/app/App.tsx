@@ -190,6 +190,9 @@ export function App() {
   const referencesSearchAbortRef = useRef<AbortController | null>(null);
   const referencesWordRef = useRef<string | null>(null);
   const referencesSearchedWordRef = useRef<string | null>(null);
+  const referenceClipAudioRef = useRef<HTMLAudioElement | null>(null);
+  const referenceClipTimerRef = useRef<number | null>(null);
+  const referenceClipListenerRef = useRef<(() => void) | null>(null);
   const tutorAudioRef = useRef<HTMLAudioElement | null>(null);
   const tutorAudioUrlRef = useRef<string | null>(null);
   const collectionListAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -286,6 +289,7 @@ export function App() {
   const [referencesProgress, setReferencesProgress] = useState<{ done: number; total: number; references: number } | null>(null);
   const [referencesLimitReached, setReferencesLimitReached] = useState(false);
   const [referencesVisibleCount, setReferencesVisibleCount] = useState(20);
+  const [playingReferenceId, setPlayingReferenceId] = useState<string | null>(null);
   const [tutorRecord, setTutorRecord] = useState<TutorExplanationRecord | null>(null);
   const [tutorStatus, setTutorStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [tutorError, setTutorError] = useState('');
@@ -702,13 +706,31 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [persistCurrentProgress, startAnimation, stopAnimation, stopTranscriptScroll, synchronizeKaraoke]);
 
+  const stopReferenceClip = useCallback(() => {
+    const audio = referenceClipAudioRef.current;
+    if (audio) {
+      if (referenceClipListenerRef.current) audio.removeEventListener('timeupdate', referenceClipListenerRef.current);
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      referenceClipAudioRef.current = null;
+    }
+    referenceClipListenerRef.current = null;
+    if (referenceClipTimerRef.current !== null) {
+      window.clearTimeout(referenceClipTimerRef.current);
+      referenceClipTimerRef.current = null;
+    }
+    setPlayingReferenceId(null);
+  }, []);
+
   const closeWordModal = useCallback(() => {
     referencesSearchAbortRef.current?.abort();
     referencesSearchAbortRef.current = null;
     referencesWordRef.current = null;
+    stopReferenceClip();
     if (wordModalHistoryRef.current) window.history.back();
     else setWordModalEntry(null);
-  }, []);
+  }, [stopReferenceClip]);
 
   const stopTutorAudio = useCallback(() => {
     tutorAudioRef.current?.pause();
@@ -736,6 +758,7 @@ export function App() {
   const loadReferencesFor = useCallback(async (word: string) => {
     referencesSearchAbortRef.current?.abort();
     referencesSearchAbortRef.current = null;
+    stopReferenceClip();
     referencesWordRef.current = word;
     referencesSearchedWordRef.current = null;
     setReferences([]);
@@ -753,7 +776,7 @@ export function App() {
       setReferencesStatus('error');
       setReferencesError(reason instanceof Error ? reason.message : 'No se pudieron cargar las oraciones guardadas.');
     }
-  }, []);
+  }, [stopReferenceClip]);
 
   const runReferenceSearch = useCallback(async (word: string) => {
     const target = word.trim();
@@ -1026,6 +1049,7 @@ export function App() {
       referencesSearchAbortRef.current?.abort();
       referencesSearchAbortRef.current = null;
       referencesWordRef.current = null;
+      stopReferenceClip();
       wordModalHistoryRef.current = false;
       wordModalWordRef.current = null;
       setWordModalEntry(null);
@@ -1039,7 +1063,7 @@ export function App() {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [closeWordModal, wordModalEntry]);
+  }, [closeWordModal, stopReferenceClip, wordModalEntry]);
 
   useEffect(() => () => {
     stopAnimation();
@@ -1053,11 +1077,12 @@ export function App() {
     insightAudioRef.current?.pause();
     if (insightAudioUrlRef.current) URL.revokeObjectURL(insightAudioUrlRef.current);
     referencesSearchAbortRef.current?.abort();
+    stopReferenceClip();
     tutorAudioRef.current?.pause();
     if (tutorAudioUrlRef.current) URL.revokeObjectURL(tutorAudioUrlRef.current);
     collectionListAudioRef.current?.pause();
     if (collectionListAudioUrlRef.current) URL.revokeObjectURL(collectionListAudioUrlRef.current);
-  }, [stopAnimation, stopTranscriptScroll]);
+  }, [stopAnimation, stopReferenceClip, stopTranscriptScroll]);
 
   useEffect(() => {
     if (!wordModalEntry) stopInsightAudio();
@@ -1754,16 +1779,63 @@ export function App() {
     synchronizeKaraoke(audio.currentTime);
   }, [duration, synchronizeKaraoke]);
 
-  const playReference = useCallback((reference: SentenceReference) => {
+  const playReferenceClip = useCallback((reference: SentenceReference) => {
+    if (playingReferenceId === reference.id) {
+      stopReferenceClip();
+      return;
+    }
+    const source = reference.sources.find((item) => availableSessionIds.has(item.sessionId));
+    const url = objectUrlRef.current;
+    if (!source || !url) return;
+
+    audioRef.current?.pause();
+    stopReferenceClip();
+    const start = Math.max(0, source.audioStart ?? source.start - 0.15);
+    const end = Math.max(start + 0.2, source.audioEnd ?? source.end + 0.3);
+    const audio = new Audio(url);
+    audio.preload = 'auto';
+    referenceClipAudioRef.current = audio;
+    setPlayingReferenceId(reference.id);
+
+    const finish = () => {
+      if (referenceClipAudioRef.current !== audio) return;
+      stopReferenceClip();
+    };
+    const onTimeUpdate = () => {
+      if (audio.currentTime >= end - 0.02) finish();
+    };
+    referenceClipListenerRef.current = onTimeUpdate;
+    audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('ended', finish, { once: true });
+    audio.addEventListener('error', finish, { once: true });
+
+    audio.addEventListener('playing', () => {
+      referenceClipTimerRef.current = window.setTimeout(finish, Math.max(250, (end - audio.currentTime) * 1000 + 120));
+    }, { once: true });
+
+    const begin = () => {
+      audio.currentTime = start;
+      void audio.play().catch((reason: unknown) => {
+        console.warn('[Mo Reader] No se pudo reproducir la oración.', reason);
+        finish();
+      });
+    };
+
+    if (audio.readyState >= 1) begin();
+    else audio.addEventListener('loadedmetadata', begin, { once: true });
+  }, [availableSessionIds, playingReferenceId, stopReferenceClip]);
+
+  const openReferenceInReader = useCallback((reference: SentenceReference) => {
     const source = reference.sources.find((item) => availableSessionIds.has(item.sessionId));
     if (!source) return;
+    stopReferenceClip();
     setScreen('reader');
     closeWordModal();
     window.setTimeout(() => {
       seekTo(source.start);
       playSafely(audioRef.current);
     }, 0);
-  }, [availableSessionIds, closeWordModal, seekTo]);
+  }, [availableSessionIds, closeWordModal, seekTo, stopReferenceClip]);
 
   function jumpWords(offset: number) {
     if (!parsed?.words.length) return;
@@ -2548,7 +2620,7 @@ export function App() {
         </>
       )}
       <Suspense fallback={null}>
-      {wordModalEntry && <WordDetailsModal entry={wordModalEntry} insight={wordModalInsight} insightStatus={insightStatus} insightError={insightError} lexicalStatus={lexicalStatus} lexicalError={lexicalError} audioStatus={insightAudioStatus} audioError={insightAudioError} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} favorite={wordRecords.find((record) => record.word === wordModalEntry.hanzi)?.favorite ?? false} fontFamily={fontFamily} wordTtsPreference={wordTtsPreference} wordTtsVoice={wordTtsPreference === 'azure-speech' ? aiSettings.azureVoice : wordTtsPreference === 'elevenlabs' ? (aiSettings.elevenLabsVoiceName || 'ElevenLabs') : 'Automático'} references={sortedReferences} referencesStatus={referencesStatus} referencesError={referencesError} referencesProgress={referencesProgress} referencesLimitReached={referencesLimitReached} referencesVisibleCount={referencesVisibleCount} referencesLibraryAvailable={sessions.length > 0} availableSessionIds={availableSessionIds} onWordTtsPreferenceChange={updateWordTtsPreference} onClose={closeWordModal} onOpenSettings={openAiSettings} onGenerateLexical={() => void generateCurrentLexicalEntry()} onGenerate={() => void generateCurrentInsight()} onAudioAction={() => void handleInsightAudio()} onToggleFavorite={() => void toggleModalFavorite()} onRequestReferences={requestReferences} onShowMoreReferences={showMoreReferences} onPlayReference={playReference} tutorRecord={tutorRecord} tutorStatus={tutorStatus} tutorError={tutorError} tutorAudioStatus={tutorAudioStatus} tutorAudioError={tutorAudioError} tutorSuggestions={tutorSuggestions} canGenerateTutor={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeTutorAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerateTutor={(words, question) => void generateCurrentTutor(words, question)} onTutorAudioAction={() => void handleTutorAudio()} onTutorImportAudio={(file) => void importTutorAudio(file)} onTutorToggleFavorite={() => void toggleCurrentTutorFavorite()} />}
+      {wordModalEntry && <WordDetailsModal entry={wordModalEntry} insight={wordModalInsight} insightStatus={insightStatus} insightError={insightError} lexicalStatus={lexicalStatus} lexicalError={lexicalError} audioStatus={insightAudioStatus} audioError={insightAudioError} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} favorite={wordRecords.find((record) => record.word === wordModalEntry.hanzi)?.favorite ?? false} fontFamily={fontFamily} wordTtsPreference={wordTtsPreference} wordTtsVoice={wordTtsPreference === 'azure-speech' ? aiSettings.azureVoice : wordTtsPreference === 'elevenlabs' ? (aiSettings.elevenLabsVoiceName || 'ElevenLabs') : 'Automático'} references={sortedReferences} referencesStatus={referencesStatus} referencesError={referencesError} referencesProgress={referencesProgress} referencesLimitReached={referencesLimitReached} referencesVisibleCount={referencesVisibleCount} referencesLibraryAvailable={sessions.length > 0} availableSessionIds={availableSessionIds} playingReferenceId={playingReferenceId} onWordTtsPreferenceChange={updateWordTtsPreference} onClose={closeWordModal} onOpenSettings={openAiSettings} onGenerateLexical={() => void generateCurrentLexicalEntry()} onGenerate={() => void generateCurrentInsight()} onAudioAction={() => void handleInsightAudio()} onToggleFavorite={() => void toggleModalFavorite()} onRequestReferences={requestReferences} onShowMoreReferences={showMoreReferences} onPlayReference={playReferenceClip} onOpenReferenceInReader={openReferenceInReader} tutorRecord={tutorRecord} tutorStatus={tutorStatus} tutorError={tutorError} tutorAudioStatus={tutorAudioStatus} tutorAudioError={tutorAudioError} tutorSuggestions={tutorSuggestions} canGenerateTutor={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeTutorAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerateTutor={(words, question) => void generateCurrentTutor(words, question)} onTutorAudioAction={() => void handleTutorAudio()} onTutorImportAudio={(file) => void importTutorAudio(file)} onTutorToggleFavorite={() => void toggleCurrentTutorFavorite()} />}
       {sessionExportOpen && activeSession && parsed && <SessionExportModal sessionName={activeSession.name} parsed={parsed} dictionary={effectiveDictionary} onCreateMission={() => { setSessionExportOpen(false); setReusePackageSource('session'); }} onClose={() => setSessionExportOpen(false)} />}
       {reusePackageSource && <ReusePackageModal records={wordRecords} reviewWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))} parsed={parsed ?? undefined} sessionName={activeSession?.name} initialScope={reusePackageSource} onClose={() => setReusePackageSource(null)} onGenerateSession={generateDerivedSession} />}
       {textReviewRequest && <GeneratedTextReviewModal text={textReviewRequest.text} model={textReviewRequest.model} onCancel={closeGeneratedTextReview} onAccept={acceptGeneratedTextReview} />}

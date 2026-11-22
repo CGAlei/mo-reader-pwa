@@ -67,7 +67,7 @@ describe('referencias de oraciones', () => {
     expect(created.words).toEqual(['啃老']);
     expect(created.occurrences).toEqual({ 啃老: 1 });
     expect(created.sources).toHaveLength(1);
-    expect(created.sources[0]).toMatchObject({ sessionId: 'sesion-uno', start: 10, end: 14 });
+    expect(created.sources[0]).toMatchObject({ sessionId: 'sesion-uno', start: 10, end: 14, audioStart: 9.85, audioEnd: 14.3 });
     expect(created.audio).toEqual({ kind: 'session' });
     expect(created.createdAt).toBe('2026-11-22T10:00:00.000Z');
   });
