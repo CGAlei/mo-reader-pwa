@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 interface UiIconProps {
-  name: 'menu' | 'select' | 'export' | 'collection' | 'order' | 'quantity' | 'visibility' | 'type' | 'explanation' | 'settings' | 'audio-generate' | 'play' | 'pause' | 'replay' | 'trash' | 'loading' | 'collocations' | 'layers' | 'tutor' | 'mission';
+  name: 'menu' | 'select' | 'export' | 'collection' | 'order' | 'quantity' | 'visibility' | 'type' | 'explanation' | 'settings' | 'audio-generate' | 'play' | 'pause' | 'replay' | 'trash' | 'loading' | 'collocations' | 'references' | 'layers' | 'tutor' | 'mission';
 }
 
 const paths: Record<UiIconProps['name'], ReactNode> = {
@@ -17,6 +17,7 @@ const paths: Record<UiIconProps['name'], ReactNode> = {
   settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.08A1.7 1.7 0 0 0 9 19.37a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.63 15a1.7 1.7 0 0 0-1.55-1H3v-4h.08A1.7 1.7 0 0 0 4.63 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.63a1.7 1.7 0 0 0 1-1.55V3h4v.08A1.7 1.7 0 0 0 15 4.63a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.37 9a1.7 1.7 0 0 0 1.55 1H21v4h-.08A1.7 1.7 0 0 0 19.4 15Z"/></>,
   'audio-generate': <><path d="M5 9v6h3l4 3V6L8 9H5Z"/><path d="M15 9.5c.7.7 1 1.5 1 2.5s-.3 1.8-1 2.5"/><path d="m18.5 4 .45 1.05L20 5.5l-1.05.45L18.5 7l-.45-1.05L17 5.5l1.05-.45L18.5 4Z"/><path d="m20 16 .55 1.45L22 18l-1.45.55L20 20l-.55-1.45L18 18l1.45-.55L20 16Z"/></>,
   collocations: <><circle cx="7.5" cy="12" r="3.4"/><circle cx="16.5" cy="12" r="3.4"/><path d="M10.9 12h2.2"/></>,
+  references: <><path d="M4 5h16v11H9l-4 4v-4H4V5Z"/><path d="M8 9h8M8 12h5"/></>,
   layers: <><path d="m12 4 8 4-8 4-8-4 8-4Z"/><path d="m4 12 8 4 8-4"/><path d="m4 16 8 4 8-4"/></>,
   tutor: <><path d="M22 10v6M2 10l10-5 10 5-10 5-10-5Z"/><path d="M6 12.5v4.5c0 2 3 3.5 6 3.5s6-1.5 6-3.5v-4.5"/></>,
   mission: <><path d="M6 21V4"/><path d="M6 4h11l-1.6 3.5L17 11H6"/><path d="m17.5 15 .7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z"/></>,

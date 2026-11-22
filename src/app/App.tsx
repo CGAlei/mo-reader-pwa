@@ -45,13 +45,11 @@ import { getLastSessionId, getProgress, loadPreferences, saveLastSessionId, save
 import { getBackupStatus, type BackupStatus } from '../services/backup-status';
 import { getLibraryId, getRecentSessions, saveRecentSession } from '../services/recent-sessions';
 import { loadContextualAudio, loadContextualExplanation, loadInsightAudio, loadWordInsight, recordContextualActivity, saveContextualAudio, saveContextualExplanation, saveInsightAudio, saveWordInsight } from '../services/enrichment-storage';
-import { deleteWordCollocations, loadAllCollocationSets, loadCollocationAudio, loadCollocationAudioKeys, loadCollocationSet, recordCollocationPlayed, saveCollocationAudio, saveCollocationSet } from '../services/collocations-storage';
+import { deleteWordCollocations, loadAllCollocationSets, loadCollocationAudio, loadCollocationAudioKeys, recordCollocationPlayed } from '../services/collocations-storage';
 import { deleteTutorExplanationsForWord, loadAllTutorExplanations, loadTutorAudio, loadTutorAudioKeys, saveTutorAudio, saveTutorExplanation } from '../services/tutor-storage';
 import { acceptExternalTutorAudio, buildTutorSpeechText, generateTutorExplanation, synthesizeTutorAudio } from '../services/tutor-ai';
 import type { TutorExplanationRecord } from '../domain/tutor';
-import { synthesizeChineseText } from '../services/azure-speech';
-import { collocationAudioSignature, type CollocationAudioRecord, type CollocationItem, type CollocationSet } from '../domain/collocation';
-import { classifyWordInsight, generateLexicalEntry, generateReuseChineseText, generateWordCollocations, generateWordInsight } from '../services/openrouter';
+import { classifyWordInsight, generateLexicalEntry, generateReuseChineseText, generateWordInsight } from '../services/openrouter';
 import { generateContextualExplanation } from '../services/contextual-explanation';
 import { buildSessionWordTimings, forcedAlignSessionAudio, synthesizeSessionWithAlignment, transcribeSessionAudio } from '../services/elevenlabs';
 import { MAX_DERIVED_SESSION_CHARACTERS } from '../domain/reuse-package';
@@ -64,6 +62,10 @@ import { clearGeneratedSessionDraft, loadGeneratedSessionDraft, saveAndVerifyGen
 import { clearSessionTranslationJob, getSessionTranslationJobProgress, translateSessionSegments, type SessionTranslationResult } from '../services/session-translation';
 import { deleteSessionTranslation, loadSessionTranslation, saveSessionTranslation } from '../services/session-translations-storage';
 import { createSessionSentenceIndex, saveSessionSentenceIndex, sessionSearchSignature } from '../services/session-sentence-index';
+import { sortReferencesForWord } from '../domain/reference-display';
+import { mergeReferenceLists, type SentenceReference } from '../domain/word-references';
+import { loadReferencesForWord } from '../services/word-references-storage';
+import { searchSessionsForWord } from '../services/session-reference-search';
 import { validateUploadedSessionAudio } from '../services/audio-validation';
 import bundledLexiconText from '../assets/lexicon-core.v1.jsonl?raw';
 
@@ -185,9 +187,9 @@ export function App() {
   const wordModalContextRef = useRef('');
   const insightAudioRef = useRef<HTMLAudioElement | null>(null);
   const insightAudioUrlRef = useRef<string | null>(null);
-  const collocationAudioRef = useRef<HTMLAudioElement | null>(null);
-  const collocationAudioUrlRef = useRef<string | null>(null);
-  const collocationAudioBlobsRef = useRef(new Map<string, Blob>());
+  const referencesSearchAbortRef = useRef<AbortController | null>(null);
+  const referencesWordRef = useRef<string | null>(null);
+  const referencesSearchedWordRef = useRef<string | null>(null);
   const tutorAudioRef = useRef<HTMLAudioElement | null>(null);
   const tutorAudioUrlRef = useRef<string | null>(null);
   const collectionListAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -278,12 +280,12 @@ export function App() {
   const [insightError, setInsightError] = useState('');
   const [insightAudioStatus, setInsightAudioStatus] = useState<'idle' | 'loading' | 'playing' | 'error'>('idle');
   const [insightAudioError, setInsightAudioError] = useState('');
-  const [collocationSet, setCollocationSet] = useState<CollocationSet | null>(null);
-  const [collocationStatus, setCollocationStatus] = useState<'idle' | 'loading' | 'error'>('idle');
-  const [collocationError, setCollocationError] = useState('');
-  const [collocationAudioReady, setCollocationAudioReady] = useState<Set<string>>(() => new Set());
-  const [collocationAudioStatus, setCollocationAudioStatus] = useState<Record<string, 'loading' | 'error'>>({});
-  const [playingCollocationKey, setPlayingCollocationKey] = useState<string | null>(null);
+  const [references, setReferences] = useState<SentenceReference[]>([]);
+  const [referencesStatus, setReferencesStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [referencesError, setReferencesError] = useState('');
+  const [referencesProgress, setReferencesProgress] = useState<{ done: number; total: number; references: number } | null>(null);
+  const [referencesLimitReached, setReferencesLimitReached] = useState(false);
+  const [referencesVisibleCount, setReferencesVisibleCount] = useState(20);
   const [tutorRecord, setTutorRecord] = useState<TutorExplanationRecord | null>(null);
   const [tutorStatus, setTutorStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [tutorError, setTutorError] = useState('');
@@ -319,6 +321,8 @@ export function App() {
     [savedWords, tutorAudioWords],
   );
   const favoriteWords = useMemo(() => new Set(wordRecords.filter((record) => record.favorite).map((record) => record.word)), [wordRecords]);
+  const availableSessionIds = useMemo(() => new Set(sessions.map((session) => session.id)), [sessions]);
+  const sortedReferences = useMemo(() => sortReferencesForWord(references, activeSession?.id), [activeSession?.id, references]);
   const effectiveDictionary = useMemo(() => {
     const merged = new Map(BUNDLED_DICTIONARY);
     for (const [word, entry] of restoredDictionary) merged.set(word, entry);
@@ -699,16 +703,11 @@ export function App() {
   }, [persistCurrentProgress, startAnimation, stopAnimation, stopTranscriptScroll, synchronizeKaraoke]);
 
   const closeWordModal = useCallback(() => {
+    referencesSearchAbortRef.current?.abort();
+    referencesSearchAbortRef.current = null;
+    referencesWordRef.current = null;
     if (wordModalHistoryRef.current) window.history.back();
     else setWordModalEntry(null);
-  }, []);
-
-  const stopCollocationAudio = useCallback(() => {
-    collocationAudioRef.current?.pause();
-    collocationAudioRef.current = null;
-    if (collocationAudioUrlRef.current) URL.revokeObjectURL(collocationAudioUrlRef.current);
-    collocationAudioUrlRef.current = null;
-    setPlayingCollocationKey(null);
   }, []);
 
   const stopTutorAudio = useCallback(() => {
@@ -731,126 +730,89 @@ export function App() {
     if (collectionListAudioUrlRef.current) URL.revokeObjectURL(collectionListAudioUrlRef.current);
     collectionListAudioUrlRef.current = null;
     setCollectionAudio(null);
-    stopCollocationAudio();
     stopTutorAudio();
-  }, [stopCollocationAudio, stopTutorAudio]);
+  }, [stopTutorAudio]);
 
-  const canSynthesizeCollocationAudio = Boolean(aiSecrets.azureSpeechApiKey.trim() && aiSettings.azureRegion.trim() && aiSettings.azureVoice.trim());
-
-  const resetCollocationState = useCallback(() => {
-    setCollocationSet(null);
-    setCollocationStatus('idle');
-    setCollocationError('');
-    setCollocationAudioReady(new Set());
-    setCollocationAudioStatus({});
-    collocationAudioBlobsRef.current = new Map();
-    stopCollocationAudio();
-  }, [stopCollocationAudio]);
-
-  const loadCollocationsFor = useCallback(async (word: string) => {
-    resetCollocationState();
+  const loadReferencesFor = useCallback(async (word: string) => {
+    referencesSearchAbortRef.current?.abort();
+    referencesSearchAbortRef.current = null;
+    referencesWordRef.current = word;
+    referencesSearchedWordRef.current = null;
+    setReferences([]);
+    setReferencesStatus('idle');
+    setReferencesError('');
+    setReferencesProgress(null);
+    setReferencesLimitReached(false);
+    setReferencesVisibleCount(20);
     try {
-      const set = await loadCollocationSet(word);
-      if (wordModalWordRef.current !== word || !set) return;
-      const ready = new Set<string>();
-      for (const item of set.items) {
-        const blob = await loadCollocationAudio(item.id);
-        if (blob) {
-          collocationAudioBlobsRef.current.set(item.id, blob);
-          ready.add(item.id);
-        }
-      }
-      if (wordModalWordRef.current !== word) return;
-      setCollocationSet(set);
-      setCollocationAudioReady(ready);
+      const stored = await loadReferencesForWord(word);
+      if (referencesWordRef.current !== word || referencesSearchedWordRef.current === word) return;
+      setReferences(stored);
     } catch (reason) {
-      console.warn('[Mo Reader] No se pudieron preparar las combinaciones.', reason);
+      if (referencesWordRef.current !== word) return;
+      setReferencesStatus('error');
+      setReferencesError(reason instanceof Error ? reason.message : 'No se pudieron cargar las oraciones guardadas.');
     }
-  }, [resetCollocationState]);
+  }, []);
 
-  const playCollocationAudio = useCallback(async (blob: Blob, item: CollocationItem) => {
-    stopInsightAudio();
-    audioRef.current?.pause();
-    const url = URL.createObjectURL(blob);
-    collocationAudioUrlRef.current = url;
-    const audio = new Audio(url);
-    collocationAudioRef.current = audio;
-    audio.onended = () => setPlayingCollocationKey(null);
-    audio.onerror = () => { setPlayingCollocationKey(null); setCollocationAudioStatus((current) => ({ ...current, [item.id]: 'error' })); };
-    await audio.play();
-    setPlayingCollocationKey(item.id);
-    void recordCollocationPlayed(item.id).catch(() => undefined);
-  }, [stopInsightAudio]);
-
-  const generateCurrentCollocations = useCallback(async () => {
-    const entry = wordModalEntry;
-    if (!entry || collocationStatus === 'loading') return;
-    if (!aiSecrets.openRouterApiKey.trim()) {
-      setCollocationStatus('error');
-      setCollocationError('Configura la API key de OpenRouter en IA y voz.');
-      return;
-    }
-    setCollocationStatus('loading');
-    setCollocationError('');
+  const runReferenceSearch = useCallback(async (word: string) => {
+    const target = word.trim();
+    if (!target) return;
+    referencesSearchAbortRef.current?.abort();
+    const controller = new AbortController();
+    referencesSearchAbortRef.current = controller;
+    referencesWordRef.current = target;
+    referencesSearchedWordRef.current = target;
+    setReferencesStatus('loading');
+    setReferencesError('');
+    setReferencesLimitReached(false);
+    setReferencesProgress({ done: 0, total: sessions.length, references: references.length });
     try {
-      const set = await generateWordCollocations(entry, wordModalContextRef.current, aiSettings, aiSecrets.openRouterApiKey);
-      await saveCollocationSet(set);
-      if (wordModalWordRef.current !== entry.hanzi) return;
-      setCollocationSet(set);
-      setCollocationAudioReady(new Set());
-      setCollocationAudioStatus({});
-      collocationAudioBlobsRef.current = new Map();
-      setCollocationWords((current) => new Set(current).add(entry.hanzi));
-      setCollocationStatus('idle');
-    } catch (reason) {
-      if (wordModalWordRef.current !== entry.hanzi) return;
-      setCollocationStatus('error');
-      setCollocationError(reason instanceof Error ? reason.message : 'No se pudieron generar las combinaciones.');
-    }
-  }, [aiSecrets.openRouterApiKey, aiSettings, collocationStatus, wordModalEntry]);
-
-  const handleCollocationAudio = useCallback(async (item: CollocationItem) => {
-    const set = collocationSet;
-    if (!set) return;
-    if (playingCollocationKey === item.id) {
-      stopCollocationAudio();
-      return;
-    }
-    const cached = collocationAudioBlobsRef.current.get(item.id);
-    if (cached) {
-      await playCollocationAudio(cached, item);
-      return;
-    }
-    if (!canSynthesizeCollocationAudio) {
-      setCollocationAudioStatus((current) => ({ ...current, [item.id]: 'error' }));
-      return;
-    }
-    setCollocationAudioStatus((current) => ({ ...current, [item.id]: 'loading' }));
-    try {
-      const generated = await synthesizeChineseText(item.text, aiSettings, aiSecrets.azureSpeechApiKey);
-      const record: CollocationAudioRecord = {
-        version: 1,
-        key: item.id,
-        word: set.word,
-        text: item.text,
-        audio: generated.audio,
-        signature: collocationAudioSignature(item, aiSettings),
-        generation: {
-          provider: 'azure-speech', model: 'azure-neural', voice: aiSettings.azureVoice,
-          generatedAt: new Date().toISOString(), mimeType: generated.audio.type || 'audio/mpeg', characterCount: generated.characterCount,
+      const result = await searchSessionsForWord({
+        word: target,
+        sessions,
+        libraryId: libraryIdRef.current,
+        signal: controller.signal,
+        currentSessionId: activeSession?.id,
+        currentParsed: activeSession ? parsed : null,
+        onProgress: (progress) => {
+          if (referencesWordRef.current !== target) return;
+          setReferencesProgress({ done: progress.done, total: progress.total, references: progress.references });
         },
-      };
-      await saveCollocationAudio(record);
-      collocationAudioBlobsRef.current.set(item.id, generated.audio);
-      setCollocationAudioReady((current) => new Set(current).add(item.id));
-      setCollocationAudioWords((current) => new Set(current).add(set.word));
-      setCollocationAudioStatus((current) => { const next = { ...current }; delete next[item.id]; return next; });
-      await playCollocationAudio(generated.audio, item);
+        onReferences: (batch) => {
+          if (referencesWordRef.current !== target) return;
+          setReferences((current) => mergeReferenceLists(current, batch));
+        },
+      });
+      if (referencesWordRef.current !== target) return;
+      setReferences(result.references);
+      setReferencesLimitReached(result.limitReached);
+      if (result.errors.length > 0) {
+        setReferencesStatus('error');
+        setReferencesError(`${result.errors.length} ${result.errors.length === 1 ? 'sesión' : 'sesiones'} no se pudieron leer.`);
+      } else {
+        setReferencesStatus('idle');
+      }
     } catch (reason) {
-      setCollocationAudioStatus((current) => ({ ...current, [item.id]: 'error' }));
-      console.warn('[Mo Reader] No se pudo generar el audio de la combinación.', reason);
+      if (controller.signal.aborted || referencesWordRef.current !== target) return;
+      setReferencesStatus('error');
+      setReferencesError(reason instanceof Error ? reason.message : 'No se pudieron buscar oraciones.');
+    } finally {
+      if (referencesSearchAbortRef.current === controller) referencesSearchAbortRef.current = null;
     }
-  }, [aiSecrets.azureSpeechApiKey, aiSettings, canSynthesizeCollocationAudio, collocationSet, playCollocationAudio, playingCollocationKey, stopCollocationAudio]);
+  }, [activeSession, parsed, references.length, sessions]);
+
+  const requestReferences = useCallback((force = false) => {
+    const entry = wordModalEntry;
+    if (!entry) return;
+    if (referencesStatus === 'loading') return;
+    if (!force && referencesSearchedWordRef.current === entry.hanzi) return;
+    void runReferenceSearch(entry.hanzi);
+  }, [referencesStatus, runReferenceSearch, wordModalEntry]);
+
+  const showMoreReferences = useCallback(() => {
+    setReferencesVisibleCount((count) => count + 20);
+  }, []);
 
   const resetTutorState = useCallback(() => {
     setTutorRecord(null);
@@ -1061,6 +1023,9 @@ export function App() {
     wordModalHistoryRef.current = true;
 
     const onPopState = () => {
+      referencesSearchAbortRef.current?.abort();
+      referencesSearchAbortRef.current = null;
+      referencesWordRef.current = null;
       wordModalHistoryRef.current = false;
       wordModalWordRef.current = null;
       setWordModalEntry(null);
@@ -1087,8 +1052,7 @@ export function App() {
     if (pressGestureRef.current) window.clearTimeout(pressGestureRef.current.timer);
     insightAudioRef.current?.pause();
     if (insightAudioUrlRef.current) URL.revokeObjectURL(insightAudioUrlRef.current);
-    collocationAudioRef.current?.pause();
-    if (collocationAudioUrlRef.current) URL.revokeObjectURL(collocationAudioUrlRef.current);
+    referencesSearchAbortRef.current?.abort();
     tutorAudioRef.current?.pause();
     if (tutorAudioUrlRef.current) URL.revokeObjectURL(tutorAudioUrlRef.current);
     collectionListAudioRef.current?.pause();
@@ -1790,6 +1754,17 @@ export function App() {
     synchronizeKaraoke(audio.currentTime);
   }, [duration, synchronizeKaraoke]);
 
+  const playReference = useCallback((reference: SentenceReference) => {
+    const source = reference.sources.find((item) => availableSessionIds.has(item.sessionId));
+    if (!source) return;
+    setScreen('reader');
+    closeWordModal();
+    window.setTimeout(() => {
+      seekTo(source.start);
+      playSafely(audioRef.current);
+    }, 0);
+  }, [availableSessionIds, closeWordModal, seekTo]);
+
   function jumpWords(offset: number) {
     if (!parsed?.words.length) return;
     const base = activeWordIndex >= 0 ? activeWordIndex : 0;
@@ -1929,7 +1904,7 @@ export function App() {
       setInsightStatus('idle');
       setInsightError('');
       setInsightAudioError('');
-      void loadCollocationsFor(entry.hanzi);
+      void loadReferencesFor(entry.hanzi);
       void loadTutorFor(entry.hanzi);
       void loadWordInsight(entry.hanzi).then((insight) => {
         if (wordModalWordRef.current === entry.hanzi) setWordModalInsight(insight);
@@ -1941,7 +1916,7 @@ export function App() {
       }).catch((reason: unknown) => console.warn('[Mo Reader] No se pudo registrar la consulta.', reason));
     }, LONG_PRESS_DELAY_MS);
     pressGestureRef.current = { pointerId, index, startX, startY, timer };
-  }, [activeSession, effectiveDictionary, parsed, stopInsightAudio]);
+  }, [activeSession, effectiveDictionary, loadReferencesFor, parsed, stopInsightAudio]);
 
   const openAiSettings = useCallback(() => {
     void loadAiSecrets(aiSettings.credentialStorage).then((secrets) => {
@@ -2186,12 +2161,12 @@ export function App() {
     setInsightStatus('idle');
     setInsightError('');
     setInsightAudioError('');
-    void loadCollocationsFor(entry.hanzi);
+    void loadReferencesFor(entry.hanzi);
     void loadTutorFor(entry.hanzi);
     void loadWordInsight(entry.hanzi).then((insight) => {
       if (wordModalWordRef.current === entry.hanzi) setWordModalInsight(insight);
     }).catch(() => undefined);
-  }, [loadCollocationsFor, loadTutorFor]);
+  }, [loadReferencesFor, loadTutorFor]);
 
   const openFreeWord = useCallback((hanzi: string) => {
     const word = hanzi.trim();
@@ -2206,12 +2181,12 @@ export function App() {
     setInsightStatus('idle');
     setInsightError('');
     setInsightAudioError('');
-    void loadCollocationsFor(entry.hanzi);
+    void loadReferencesFor(entry.hanzi);
     void loadTutorFor(entry.hanzi);
     void loadWordInsight(entry.hanzi).then((insight) => {
       if (wordModalWordRef.current === entry.hanzi) setWordModalInsight(insight);
     }).catch(() => undefined);
-  }, [effectiveDictionary, loadCollocationsFor, loadTutorFor]);
+  }, [effectiveDictionary, loadReferencesFor, loadTutorFor]);
 
   const toggleRecordFavorite = useCallback(async (record: WordRecord) => {
     try {
@@ -2573,7 +2548,7 @@ export function App() {
         </>
       )}
       <Suspense fallback={null}>
-      {wordModalEntry && <WordDetailsModal entry={wordModalEntry} insight={wordModalInsight} insightStatus={insightStatus} insightError={insightError} lexicalStatus={lexicalStatus} lexicalError={lexicalError} audioStatus={insightAudioStatus} audioError={insightAudioError} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} favorite={wordRecords.find((record) => record.word === wordModalEntry.hanzi)?.favorite ?? false} fontFamily={fontFamily} wordTtsPreference={wordTtsPreference} wordTtsVoice={wordTtsPreference === 'azure-speech' ? aiSettings.azureVoice : wordTtsPreference === 'elevenlabs' ? (aiSettings.elevenLabsVoiceName || 'ElevenLabs') : 'Automático'} collocationSet={collocationSet} collocationStatus={collocationStatus} collocationError={collocationError} collocationAudioReady={collocationAudioReady} collocationAudioStatus={collocationAudioStatus} playingCollocationKey={playingCollocationKey} canGenerateCollocations={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeCollocationAudio={canSynthesizeCollocationAudio} onWordTtsPreferenceChange={updateWordTtsPreference} onClose={closeWordModal} onOpenSettings={openAiSettings} onGenerateLexical={() => void generateCurrentLexicalEntry()} onGenerate={() => void generateCurrentInsight()} onAudioAction={() => void handleInsightAudio()} onToggleFavorite={() => void toggleModalFavorite()} onGenerateCollocations={() => void generateCurrentCollocations()} onCollocationAudio={(item) => void handleCollocationAudio(item)} tutorRecord={tutorRecord} tutorStatus={tutorStatus} tutorError={tutorError} tutorAudioStatus={tutorAudioStatus} tutorAudioError={tutorAudioError} tutorSuggestions={tutorSuggestions} canGenerateTutor={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeTutorAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerateTutor={(words, question) => void generateCurrentTutor(words, question)} onTutorAudioAction={() => void handleTutorAudio()} onTutorImportAudio={(file) => void importTutorAudio(file)} onTutorToggleFavorite={() => void toggleCurrentTutorFavorite()} />}
+      {wordModalEntry && <WordDetailsModal entry={wordModalEntry} insight={wordModalInsight} insightStatus={insightStatus} insightError={insightError} lexicalStatus={lexicalStatus} lexicalError={lexicalError} audioStatus={insightAudioStatus} audioError={insightAudioError} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} favorite={wordRecords.find((record) => record.word === wordModalEntry.hanzi)?.favorite ?? false} fontFamily={fontFamily} wordTtsPreference={wordTtsPreference} wordTtsVoice={wordTtsPreference === 'azure-speech' ? aiSettings.azureVoice : wordTtsPreference === 'elevenlabs' ? (aiSettings.elevenLabsVoiceName || 'ElevenLabs') : 'Automático'} references={sortedReferences} referencesStatus={referencesStatus} referencesError={referencesError} referencesProgress={referencesProgress} referencesLimitReached={referencesLimitReached} referencesVisibleCount={referencesVisibleCount} referencesLibraryAvailable={sessions.length > 0} availableSessionIds={availableSessionIds} onWordTtsPreferenceChange={updateWordTtsPreference} onClose={closeWordModal} onOpenSettings={openAiSettings} onGenerateLexical={() => void generateCurrentLexicalEntry()} onGenerate={() => void generateCurrentInsight()} onAudioAction={() => void handleInsightAudio()} onToggleFavorite={() => void toggleModalFavorite()} onRequestReferences={requestReferences} onShowMoreReferences={showMoreReferences} onPlayReference={playReference} tutorRecord={tutorRecord} tutorStatus={tutorStatus} tutorError={tutorError} tutorAudioStatus={tutorAudioStatus} tutorAudioError={tutorAudioError} tutorSuggestions={tutorSuggestions} canGenerateTutor={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeTutorAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerateTutor={(words, question) => void generateCurrentTutor(words, question)} onTutorAudioAction={() => void handleTutorAudio()} onTutorImportAudio={(file) => void importTutorAudio(file)} onTutorToggleFavorite={() => void toggleCurrentTutorFavorite()} />}
       {sessionExportOpen && activeSession && parsed && <SessionExportModal sessionName={activeSession.name} parsed={parsed} dictionary={effectiveDictionary} onCreateMission={() => { setSessionExportOpen(false); setReusePackageSource('session'); }} onClose={() => setSessionExportOpen(false)} />}
       {reusePackageSource && <ReusePackageModal records={wordRecords} reviewWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))} parsed={parsed ?? undefined} sessionName={activeSession?.name} initialScope={reusePackageSource} onClose={() => setReusePackageSource(null)} onGenerateSession={generateDerivedSession} />}
       {textReviewRequest && <GeneratedTextReviewModal text={textReviewRequest.text} model={textReviewRequest.model} onCancel={closeGeneratedTextReview} onAccept={acceptGeneratedTextReview} />}

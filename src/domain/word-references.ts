@@ -143,6 +143,18 @@ export function mergeSentenceReferences(left: SentenceReference, right: Sentence
   };
 }
 
+export function mergeReferenceLists(
+  left: readonly SentenceReference[],
+  right: readonly SentenceReference[],
+): SentenceReference[] {
+  const merged = new Map<string, SentenceReference>();
+  for (const reference of [...left, ...right]) {
+    const current = merged.get(reference.id);
+    merged.set(reference.id, current ? mergeSentenceReferences(current, reference) : reference);
+  }
+  return [...merged.values()];
+}
+
 export function removeWordFromReference(reference: SentenceReference, word: string): SentenceReference | null {
   const target = word.trim();
   const words = reference.words.filter((item) => item !== target);

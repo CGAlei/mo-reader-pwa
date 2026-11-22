@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { splitMeanings } from '../domain/hud';
-import { COLLOCATION_CATEGORY_LABELS, type CollocationItem, type CollocationSet } from '../domain/collocation';
+import { formatReferenceTime } from '../domain/reference-display';
 import type { TutorExplanationRecord } from '../domain/tutor';
 import type { WordInsight } from '../domain/enrichment';
 import type { DictionaryEntry } from '../domain/models';
+import type { SentenceReference } from '../domain/word-references';
 import type { WordTtsPreference } from '../services/tts-fallback';
 import { UiIcon } from './UiIcon';
 
@@ -21,14 +22,14 @@ interface WordDetailsModalProps {
   fontFamily: string;
   wordTtsPreference: WordTtsPreference;
   wordTtsVoice: string;
-  collocationSet: CollocationSet | null;
-  collocationStatus: 'idle' | 'loading' | 'error';
-  collocationError: string;
-  collocationAudioReady: ReadonlySet<string>;
-  collocationAudioStatus: Record<string, 'loading' | 'error'>;
-  playingCollocationKey: string | null;
-  canGenerateCollocations: boolean;
-  canSynthesizeCollocationAudio: boolean;
+  references: readonly SentenceReference[];
+  referencesStatus: 'idle' | 'loading' | 'error';
+  referencesError: string;
+  referencesProgress: { done: number; total: number; references: number } | null;
+  referencesLimitReached: boolean;
+  referencesVisibleCount: number;
+  referencesLibraryAvailable: boolean;
+  availableSessionIds: ReadonlySet<string>;
   tutorRecord: TutorExplanationRecord | null;
   tutorStatus: 'idle' | 'loading' | 'error';
   tutorError: string;
@@ -44,8 +45,9 @@ interface WordDetailsModalProps {
   onGenerate(): void;
   onAudioAction(): void;
   onToggleFavorite(): void;
-  onGenerateCollocations(): void;
-  onCollocationAudio(item: CollocationItem): void;
+  onRequestReferences(force?: boolean): void;
+  onShowMoreReferences(): void;
+  onPlayReference(reference: SentenceReference): void;
   onGenerateTutor(comparisonWords: string[], question: string): void;
   onTutorAudioAction(): void;
   onTutorImportAudio(file: File): void;
@@ -54,6 +56,22 @@ interface WordDetailsModalProps {
 
 function parseComparisonWords(value: string): string[] {
   return [...new Set(value.split(/[,，、;；\s]+/).map((word) => word.trim()).filter(Boolean))];
+}
+
+function highlightReferenceText(text: string, word: string): ReactNode {
+  const target = word.trim();
+  if (!target) return text;
+  const parts = text.split(target);
+  return parts.map((part, index) => (
+    <span key={`${part}-${index}`}>
+      {part}
+      {index < parts.length - 1 && <mark>{target}</mark>}
+    </span>
+  ));
+}
+
+function referenceSource(reference: SentenceReference, availableSessionIds: ReadonlySet<string>) {
+  return reference.sources.find((source) => availableSessionIds.has(source.sessionId)) ?? reference.sources[0];
 }
 
 async function copyText(text: string): Promise<void> {
@@ -68,8 +86,8 @@ async function copyText(text: string): Promise<void> {
   area.remove();
 }
 
-export function WordDetailsModal({ entry, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, fontFamily, wordTtsPreference, wordTtsVoice, collocationSet, collocationStatus, collocationError, collocationAudioReady, collocationAudioStatus, playingCollocationKey, canGenerateCollocations, canSynthesizeCollocationAudio, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onGenerateCollocations, onCollocationAudio, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
-  const [view, setView] = useState<'dictionary' | 'insight' | 'collocations' | 'tutor'>('dictionary');
+export function WordDetailsModal({ entry, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, fontFamily, wordTtsPreference, wordTtsVoice, references, referencesStatus, referencesError, referencesProgress, referencesLimitReached, referencesVisibleCount, referencesLibraryAvailable, availableSessionIds, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onRequestReferences, onShowMoreReferences, onPlayReference, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
+  const [view, setView] = useState<'dictionary' | 'insight' | 'references' | 'tutor'>('dictionary');
   const [ttsSelectorOpen, setTtsSelectorOpen] = useState(false);
   const [tutorComparison, setTutorComparison] = useState('');
   const [tutorQuestion, setTutorQuestion] = useState('');
@@ -78,6 +96,7 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
   const meanings = useMemo(() => splitMeanings(entry.meaning, 3), [entry.meaning]);
   const hasLexicalEntry = meanings.length > 0 && Boolean(entry.pinyin.trim());
   const suggestions = useMemo(() => [...new Set(tutorSuggestions)].filter((word) => word && word !== entry.hanzi).slice(0, 6), [entry.hanzi, tutorSuggestions]);
+  const visibleReferences = references.slice(0, referencesVisibleCount);
 
   const toggleView = (target: typeof view) => setView((current) => current === target ? 'dictionary' : target);
   const appendComparison = (word: string) => setTutorComparison((current) => parseComparisonWords(`${current},${word}`).join(', '));
@@ -107,13 +126,17 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
             ? <button type="button" onClick={() => setView('dictionary')} aria-label="Volver a los significados">‹</button>
             : <button type="button" disabled={!hasLexicalEntry} onClick={() => setView('insight')} aria-label={hasLexicalEntry ? insight ? 'Ver información enriquecida' : 'Preparar información enriquecida' : 'Genera primero la ficha léxica'}>{insight ? 'i' : '+'}</button>}
           <button
-            className={view === 'collocations' ? 'word-collocations-button active' : 'word-collocations-button'}
+            className={view === 'references' ? 'word-references-button active' : 'word-references-button'}
             type="button"
-            aria-pressed={view === 'collocations'}
-            onClick={() => toggleView('collocations')}
-            aria-label="Combinaciones léxicas"
+            aria-pressed={view === 'references'}
+            onClick={() => {
+              const next = view === 'references' ? 'dictionary' : 'references';
+              setView(next);
+              if (next === 'references') onRequestReferences(false);
+            }}
+            aria-label="Oraciones de contexto"
           >
-            <UiIcon name="collocations" />
+            <UiIcon name="references" />
           </button>
           <button
             className={view === 'tutor' ? 'word-tutor-button active' : 'word-tutor-button'}
@@ -154,47 +177,55 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
                 <button type="button" onClick={canGenerate ? onGenerateLexical : onOpenSettings}>{lexicalStatus === 'error' ? 'Reintentar' : canGenerate ? 'Generar ficha' : 'Abrir IA y voz'}</button>
               </div>
             )
-          ) : view === 'collocations' ? (
-            collocationStatus === 'loading' ? (
-              <div className="word-insight-skeleton" aria-label="Generando combinaciones" aria-busy="true"><span /><span /><span /><div><i /><i /></div></div>
-            ) : collocationSet ? (
-              <div className="word-collocations" aria-label="Combinaciones léxicas">
-                <div className="word-collocations-head">
-                  <span>搭配 · combinaciones</span>
-                  <button type="button" onClick={onGenerateCollocations} disabled={!canGenerateCollocations}>Regenerar</button>
+          ) : view === 'references' ? (
+            referencesStatus === 'loading' && references.length === 0 ? (
+              <div className="word-references-loading" aria-label="Buscando oraciones" aria-busy="true">
+                <p>{referencesProgress ? `Buscando en ${referencesProgress.done} de ${referencesProgress.total} sesiones…` : 'Buscando oraciones…'}</p>
+                <div className="word-references-skeleton"><span /><span /><span /></div>
+              </div>
+            ) : references.length === 0 ? (
+              <div className="word-references-empty">
+                <p>{referencesStatus === 'error' ? referencesError : referencesLibraryAvailable ? 'Esta palabra todavía no tiene oraciones guardadas.' : 'No hay sesiones cargadas. Abre una biblioteca para buscar oraciones.'}</p>
+                {referencesLibraryAvailable && <button type="button" onClick={() => onRequestReferences(true)} disabled={referencesStatus === 'loading'}>{referencesStatus === 'error' ? 'Reintentar' : 'Buscar en la biblioteca'}</button>}
+              </div>
+            ) : (
+              <div className="word-references" aria-label="Oraciones de contexto">
+                <div className="word-references-head">
+                  <span>{references.length} {references.length === 1 ? 'oración' : 'oraciones'}</span>
+                  <button type="button" onClick={() => onRequestReferences(true)} disabled={referencesStatus === 'loading'}>{referencesStatus === 'loading' ? 'Buscando…' : 'Actualizar'}</button>
                 </div>
-                {collocationSet.items.map((item) => {
-                  const status = collocationAudioStatus[item.id];
-                  const playing = playingCollocationKey === item.id;
-                  const ready = collocationAudioReady.has(item.id);
+                {referencesStatus === 'loading' && <p className="word-references-progress" role="status">{referencesProgress ? `Buscando en ${referencesProgress.done} de ${referencesProgress.total} sesiones…` : 'Buscando más oraciones…'}</p>}
+                {referencesStatus === 'error' && <p className="word-references-error" role="alert">{referencesError}</p>}
+                {referencesLimitReached && <p className="word-references-note">Se alcanzó el aviso de seguridad. Puedes seguir buscando con “Actualizar”.</p>}
+                {visibleReferences.map((reference) => {
+                  const source = referenceSource(reference, availableSessionIds);
+                  const available = reference.sources.some((item) => availableSessionIds.has(item.sessionId));
+                  const occurrences = reference.occurrences[entry.hanzi] ?? 0;
                   return (
-                    <article className="word-collocation" key={item.id}>
-                      <div className="word-collocation-main">
-                        <strong lang="zh-CN">{item.text}</strong>
-                        <span className="word-collocation-pinyin">{item.pinyin}</span>
-                        <p className="word-collocation-meaning">{item.translation}</p>
-                      </div>
-                      <div className="word-collocation-side">
-                        <em>{COLLOCATION_CATEGORY_LABELS[item.category]}</em>
-                        <button
-                          type="button"
-                          className={playing ? 'word-collocation-audio active' : 'word-collocation-audio'}
-                          disabled={status === 'loading'}
-                          onClick={() => onCollocationAudio(item)}
-                          aria-label={playing ? 'Pausar audio de la combinación' : ready ? 'Reproducir audio de la combinación' : 'Generar audio de la combinación'}
-                        >
-                          {status === 'loading' ? '…' : status === 'error' ? '!' : playing ? 'Ⅱ' : ready ? '▶' : '♪'}
-                        </button>
+                    <article className="word-reference" key={reference.id}>
+                      <button
+                        className="word-reference-play"
+                        type="button"
+                        disabled={!available}
+                        onClick={() => onPlayReference(reference)}
+                        aria-label={available ? 'Ir al lector en esta oración' : 'Sesión no disponible'}
+                      >
+                        {available ? `▶ ${formatReferenceTime(source?.start ?? 0)}` : 'Sin audio'}
+                      </button>
+                      <div className="word-reference-main">
+                        <p className="word-reference-text" lang="zh-CN">{highlightReferenceText(reference.text, entry.hanzi)}</p>
+                        {reference.translation && <p className="word-reference-translation">{reference.translation}</p>}
+                        <p className="word-reference-meta">
+                          {source?.sessionName ?? 'Sesión desconocida'}
+                          {reference.sources.length > 1 ? ` · ${reference.sources.length} sesiones` : ''}
+                          {occurrences > 1 ? ` · ×${occurrences}` : ''}
+                          {!available ? ' · Sesión no disponible' : ''}
+                        </p>
                       </div>
                     </article>
                   );
                 })}
-                {!canSynthesizeCollocationAudio && <p className="word-collocation-note">Configura Azure Speech para generar los audios.</p>}
-              </div>
-            ) : (
-              <div className="word-collocation-empty">
-                <p>{collocationStatus === 'error' ? collocationError : canGenerateCollocations ? 'Esta palabra todavía no tiene combinaciones.' : 'Configura OpenRouter para generar combinaciones.'}</p>
-                <button type="button" onClick={canGenerateCollocations ? onGenerateCollocations : onOpenSettings}>{collocationStatus === 'error' ? 'Reintentar' : canGenerateCollocations ? 'Generar combinaciones' : 'Abrir IA y voz'}</button>
+                {references.length > visibleReferences.length && <button className="word-references-more" type="button" onClick={onShowMoreReferences}>Ver más</button>}
               </div>
             )
           ) : view === 'tutor' ? (

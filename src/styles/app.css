@@ -531,29 +531,36 @@ button.import-button { color: inherit; }
 .word-modal-content.is-insight { height: auto; min-height: clamp(230px, 32dvh, 310px); overflow: visible; }
 .word-modal-content > * { height: 100%; animation: word-modal-page-enter 180ms ease-out; }
 .word-modal-content.is-insight > * { min-height: inherit; }
-.word-modal-content.is-collocations { height: auto; min-height: clamp(230px, 32dvh, 310px); max-height: 58dvh; overflow-y: auto; }
-.word-modal-content.is-collocations > * { min-height: inherit; }
-.word-modal-actions .word-collocations-button { color: var(--mo-muted); }
-.word-modal-actions .word-collocations-button .ui-icon { width: 23px; height: 23px; }
-.word-modal-actions .word-collocations-button.active { border-color: color-mix(in srgb, var(--mo-bright) 48%, var(--mo-border)); color: var(--mo-bright); }
-.word-collocations { display: grid; align-content: start; gap: 10px; font-family: Taipei, "Noto Sans CJK SC", sans-serif; }
-.word-collocations-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--mo-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
-.word-collocations-head button { min-height: 36px; padding: 0 14px; border: 1px solid var(--mo-border); border-radius: 10px; background: color-mix(in srgb, var(--mo-panel) 80%, transparent); color: var(--mo-accent); cursor: pointer; font-size: 12px; }
-.word-collocations-head button:disabled { opacity: 0.5; cursor: default; }
-.word-collocation { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--mo-accent) 22%, var(--mo-border)); border-radius: 14px; background: linear-gradient(135deg, color-mix(in srgb, var(--mo-accent) 8%, var(--mo-panel)), color-mix(in srgb, var(--mo-panel) 97%, black)); }
-.word-collocation-main { display: grid; gap: 3px; flex: 1; min-width: 0; }
-.word-collocation-main strong { color: var(--mo-bright); font-size: clamp(19px, 4vw, 23px); font-weight: 650; line-height: 1.25; }
-.word-collocation-pinyin { color: var(--mo-muted); font-size: 13px; }
-.word-collocation-meaning { margin: 0; color: var(--mo-text); font-size: 14px; line-height: 1.35; }
-.word-collocation-side { display: grid; justify-items: center; gap: 6px; }
-.word-collocation-side em { color: var(--mo-muted); font-size: 10.5px; font-style: normal; text-transform: uppercase; letter-spacing: 0.06em; }
-.word-collocation-audio { display: grid; width: 44px; height: 44px; place-items: center; border: 1px solid var(--mo-border); border-radius: 12px; background: color-mix(in srgb, var(--mo-panel) 80%, transparent); color: var(--mo-accent); font-size: 20px; cursor: pointer; }
-.word-collocation-audio.active { border-color: color-mix(in srgb, var(--mo-bright) 48%, var(--mo-border)); color: var(--mo-bright); }
-.word-collocation-audio:disabled { opacity: 0.5; cursor: default; }
-.word-collocation-note { margin: 2px 0 0; color: var(--mo-muted); font-size: 11.5px; text-align: center; }
-.word-collocation-empty { display: grid; max-width: 470px; margin: 0 auto; align-content: center; justify-items: center; gap: 24px; color: var(--mo-muted); font-family: Taipei, "Noto Sans CJK SC", sans-serif; font-size: 16px; line-height: 1.45; text-align: center; }
-.word-collocation-empty p { margin: 0; }
-.word-collocation-empty button { min-height: 42px; padding: 0 16px; border: 1px solid var(--mo-accent); border-radius: 12px; background: color-mix(in srgb, var(--mo-accent) 12%, transparent); color: var(--mo-accent); cursor: pointer; }
+.word-modal-content.is-references { height: auto; min-height: clamp(230px, 32dvh, 310px); max-height: 58dvh; overflow-y: auto; }
+.word-modal-content.is-references > * { min-height: inherit; }
+.word-modal-actions .word-references-button { color: var(--mo-muted); }
+.word-modal-actions .word-references-button .ui-icon { width: 23px; height: 23px; }
+.word-modal-actions .word-references-button.active { border-color: color-mix(in srgb, var(--mo-bright) 48%, var(--mo-border)); color: var(--mo-bright); }
+.word-references { display: grid; align-content: start; gap: 10px; font-family: Taipei, "Noto Sans CJK SC", sans-serif; }
+.word-references-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--mo-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+.word-references-head button { min-height: 36px; padding: 0 14px; border: 1px solid var(--mo-border); border-radius: 10px; background: color-mix(in srgb, var(--mo-panel) 80%, transparent); color: var(--mo-accent); cursor: pointer; font-size: 12px; }
+.word-references-head button:disabled { opacity: 0.5; cursor: default; }
+.word-references-progress { margin: 0; color: var(--mo-accent); font-size: 12px; line-height: 1.35; text-align: center; }
+.word-references-error { margin: 0; color: var(--mo-danger, #c86b67); font-size: 12px; line-height: 1.35; text-align: center; }
+.word-references-note { margin: 2px 0 0; color: var(--mo-muted); font-size: 11.5px; line-height: 1.35; text-align: center; }
+.word-reference { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--mo-accent) 22%, var(--mo-border)); border-radius: 14px; background: linear-gradient(135deg, color-mix(in srgb, var(--mo-accent) 8%, var(--mo-panel)), color-mix(in srgb, var(--mo-panel) 97%, black)); }
+.word-reference-play { flex: 0 0 auto; min-width: 78px; min-height: 44px; padding: 0 10px; border: 1px solid var(--mo-border); border-radius: 12px; background: color-mix(in srgb, var(--mo-panel) 80%, transparent); color: var(--mo-accent); cursor: pointer; font-size: 12px; font-weight: 650; line-height: 1.2; white-space: nowrap; }
+.word-reference-play:disabled { color: var(--mo-muted); cursor: default; opacity: 0.55; }
+.word-reference-main { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.word-reference-text { margin: 0; color: var(--mo-bright); font-size: clamp(15px, 3.4vw, 18px); line-height: 1.5; }
+.word-reference-text mark { padding: 0 2px; border-radius: 4px; background: color-mix(in srgb, var(--mo-accent) 30%, transparent); color: var(--mo-bright); }
+.word-reference-translation { margin: 0; color: var(--mo-text); font-size: 13px; line-height: 1.4; }
+.word-reference-meta { margin: 0; color: var(--mo-muted); font-size: 11px; line-height: 1.3; }
+.word-references-more { min-height: 42px; padding: 0 16px; border: 1px solid var(--mo-accent); border-radius: 12px; background: color-mix(in srgb, var(--mo-accent) 12%, transparent); color: var(--mo-accent); cursor: pointer; font-size: 13px; }
+.word-references-empty { display: grid; max-width: 470px; margin: 0 auto; align-content: center; justify-items: center; gap: 24px; color: var(--mo-muted); font-family: Taipei, "Noto Sans CJK SC", sans-serif; font-size: 16px; line-height: 1.45; text-align: center; }
+.word-references-empty p { margin: 0; }
+.word-references-empty button { min-height: 42px; padding: 0 16px; border: 1px solid var(--mo-accent); border-radius: 12px; background: color-mix(in srgb, var(--mo-accent) 12%, transparent); color: var(--mo-accent); cursor: pointer; }
+.word-references-loading { display: grid; align-content: center; gap: 12px; padding: 10px 4%; color: var(--mo-muted); font-family: Taipei, "Noto Sans CJK SC", sans-serif; text-align: center; }
+.word-references-loading p { margin: 0; }
+.word-references-skeleton { display: grid; gap: 10px; }
+.word-references-skeleton span { display: block; height: 12px; border-radius: 999px; background: linear-gradient(90deg, color-mix(in srgb, var(--mo-border) 78%, transparent), color-mix(in srgb, var(--mo-accent) 24%, transparent), color-mix(in srgb, var(--mo-border) 78%, transparent)); background-size: 220% 100%; animation: word-insight-loading 1.25s ease-in-out infinite; }
+.word-references-skeleton span:nth-child(2) { width: 92%; justify-self: center; }
+.word-references-skeleton span:nth-child(3) { width: 68%; justify-self: center; }
 .word-modal-content.is-tutor { height: auto; min-height: clamp(230px, 32dvh, 310px); max-height: 58dvh; overflow-y: auto; }
 .word-modal-content.is-tutor > * { min-height: inherit; }
 .word-modal-actions .word-tutor-button { color: var(--mo-muted); }
