@@ -5,6 +5,7 @@ import { stableHash } from '../src/domain/stable-hash';
 import {
   createSentenceReference,
   isSentenceReference,
+  mergeReferenceLists,
   mergeSentenceReferences,
   removeWordFromReference,
   sentenceReferenceId,
@@ -108,6 +109,35 @@ describe('referencias de oraciones', () => {
     expect(merged.updatedAt).toBe('2026-11-23T10:00:00.000Z');
   });
 
+  it('conserva una sola fuente por sesión y se queda con la más reciente', () => {
+    const left = reference({
+      sources: [{
+        sessionId: 'sesion-repetida',
+        sessionName: 'Sesión repetida',
+        libraryId: 'biblioteca-a',
+        folderPath: 'Importado/Sesión repetida',
+        start: 1,
+        end: 2,
+        lastSeenAt: '2026-11-22T10:00:00.000Z',
+      }],
+    });
+    const right = reference({
+      sources: [{
+        sessionId: 'sesion-repetida',
+        sessionName: 'Sesión repetida',
+        libraryId: 'biblioteca-a',
+        folderPath: 'Importado/Sesión repetida',
+        start: 5,
+        end: 6,
+        lastSeenAt: '2026-11-23T10:00:00.000Z',
+      }],
+    });
+
+    const merged = mergeSentenceReferences(left, right);
+    expect(merged.sources).toHaveLength(1);
+    expect(merged.sources[0].start).toBe(5);
+  });
+
   it('conserva el TTS existente y el más reciente gana', () => {
     const tts = {
       kind: 'tts' as const,
@@ -127,6 +157,14 @@ describe('referencias de oraciones', () => {
 
     const newer = { ...tts, key: 'tts-2', generatedAt: '2026-11-25T10:00:00.000Z' };
     expect(mergeSentenceReferences(left, reference({ audio: newer })).audio).toEqual(newer);
+  });
+
+  it('fusiona listas de bibliotecas distintas sin perder referencias', () => {
+    const first = reference({ id: 'oracion-a', text: '句子甲。', normalizedText: '句子甲.' });
+    const second = reference({ id: 'oracion-b', text: '句子乙。', normalizedText: '句子乙.' });
+
+    const merged = mergeReferenceLists([first], [second]);
+    expect(merged.map((item) => item.id).sort()).toEqual(['oracion-a', 'oracion-b']);
   });
 
   it('quita una palabra y elimina la referencia cuando ya no queda ninguna', () => {

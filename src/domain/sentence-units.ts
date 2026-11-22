@@ -110,7 +110,7 @@ export function normalizeSentenceText(text: string): string {
     .replace(/？/gu, '?')
     .replace(/：/gu, ':')
     .replace(/；/gu, ';')
-    .toLocaleLowerCase();
+    .toLowerCase();
 }
 
 function contentTokens(words: readonly WordTiming[]): string[] {

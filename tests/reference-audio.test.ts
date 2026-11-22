@@ -9,6 +9,7 @@ import {
   sha256Hex,
 } from '../src/services/reference-audio-generation';
 import {
+  deleteOrphanedReferenceAudio,
   deleteReferenceAudio,
   listReferenceAudio,
   loadReferenceAudio,
@@ -138,6 +139,46 @@ describe('almacenamiento del audio TTS', () => {
 
     await deleteReferenceAudio(record.key);
     expect(await loadReferenceAudio(record.key)).toBeNull();
+  });
+
+  it('elimina audios TTS que ninguna referencia usa', async () => {
+    const reference = makeReference('oracion-audio-4');
+    const usedAudio = new Blob([new Uint8Array([1, 2])], { type: 'audio/mpeg' });
+    const usedRecord = buildReferenceAudioRecord({
+      reference,
+      generated: generated(usedAudio, { voice: 'voz-4' }),
+      durationSeconds: 1,
+      sha256: 'usado',
+    });
+    await saveReferences([{
+      ...reference,
+      audio: {
+        kind: 'tts',
+        key: usedRecord.key,
+        provider: usedRecord.provider,
+        voice: usedRecord.voice,
+        model: usedRecord.model,
+        mimeType: usedRecord.mimeType,
+        bytes: usedRecord.bytes,
+        durationSeconds: usedRecord.durationSeconds,
+        sha256: usedRecord.sha256,
+        generatedAt: usedRecord.generatedAt,
+      },
+    }]);
+    await saveReferenceAudio(usedRecord);
+
+    const orphanAudio = new Blob([new Uint8Array([3, 4])], { type: 'audio/mpeg' });
+    const orphanRecord = buildReferenceAudioRecord({
+      reference: makeReference('oracion-audio-5'),
+      generated: generated(orphanAudio, { voice: 'voz-5' }),
+      durationSeconds: 1,
+      sha256: 'huerfano',
+    });
+    await saveReferenceAudio(orphanRecord);
+
+    expect(await deleteOrphanedReferenceAudio()).toBe(1);
+    expect(await loadReferenceAudio(orphanRecord.key)).toBeNull();
+    expect(await loadReferenceAudio(usedRecord.key)).not.toBeNull();
   });
 
   it('actualiza el audio de una referencia existente', async () => {

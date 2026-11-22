@@ -50,6 +50,7 @@ interface WordDetailsModalProps {
   onAudioAction(): void;
   onToggleFavorite(): void;
   onRequestReferences(force?: boolean): void;
+  onContinueReferences(): void;
   onShowMoreReferences(): void;
   onPlayReference(reference: SentenceReference): void;
   onOpenReferenceInReader(reference: SentenceReference): void;
@@ -92,7 +93,7 @@ async function copyText(text: string): Promise<void> {
   area.remove();
 }
 
-export function WordDetailsModal({ entry, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, fontFamily, wordTtsPreference, wordTtsVoice, references, referencesStatus, referencesError, referencesProgress, referencesLimitReached, referencesVisibleCount, referencesLibraryAvailable, availableSessionIds, playingReferenceId, referenceAudioStatus, referenceAudioError, canGenerateReferenceAudio, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onRequestReferences, onShowMoreReferences, onPlayReference, onOpenReferenceInReader, onGenerateReferenceAudio, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
+export function WordDetailsModal({ entry, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, fontFamily, wordTtsPreference, wordTtsVoice, references, referencesStatus, referencesError, referencesProgress, referencesLimitReached, referencesVisibleCount, referencesLibraryAvailable, availableSessionIds, playingReferenceId, referenceAudioStatus, referenceAudioError, canGenerateReferenceAudio, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onRequestReferences, onContinueReferences, onShowMoreReferences, onPlayReference, onOpenReferenceInReader, onGenerateReferenceAudio, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
   const [view, setView] = useState<'dictionary' | 'insight' | 'references' | 'tutor'>('dictionary');
   const [ttsSelectorOpen, setTtsSelectorOpen] = useState(false);
   const [tutorComparison, setTutorComparison] = useState('');
@@ -203,7 +204,7 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
                 {referencesStatus === 'loading' && <p className="word-references-progress" role="status">{referencesProgress ? `Buscando en ${referencesProgress.done} de ${referencesProgress.total} sesiones…` : 'Buscando más oraciones…'}</p>}
                 {referencesStatus === 'error' && <p className="word-references-error" role="alert">{referencesError}</p>}
                 {referenceAudioError && <p className="word-references-error" role="alert">{referenceAudioError}</p>}
-                {referencesLimitReached && <p className="word-references-note">Se alcanzó el aviso de seguridad. Puedes seguir buscando con “Actualizar”.</p>}
+                {referencesLimitReached && <p className="word-references-note">Se alcanzó el aviso de seguridad. <button className="word-references-continue" type="button" onClick={onContinueReferences} disabled={referencesStatus === 'loading'}>Continuar buscando</button></p>}
                 {visibleReferences.map((reference) => {
                   const source = referenceSource(reference, availableSessionIds);
                   const available = reference.sources.some((item) => availableSessionIds.has(item.sessionId));

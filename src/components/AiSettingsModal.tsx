@@ -57,7 +57,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
   const [elevenLabsVoices, setElevenLabsVoices] = useState<ElevenLabsVoice[]>(() => initialSettings.elevenLabsVoiceId ? [{ voiceId: initialSettings.elevenLabsVoiceId, name: initialSettings.elevenLabsVoiceName || 'Voz guardada', category: 'saved', previewUrl: null }] : []);
   const [generationTab, setGenerationTab] = useState<'words' | 'context'>('words');
   const [ttsTab, setTtsTab] = useState<'azure' | 'elevenlabs'>('elevenlabs');
-  const [backupSummary, setBackupSummary] = useState<EnrichmentBackupSummary>({ words: 0, dictionaryWords: dictionary.size, audio: 0, events: 0, reviews: 0, collocations: 0, collocationAudio: 0, tutorExplanations: 0, tutorAudio: 0 });
+  const [backupSummary, setBackupSummary] = useState<EnrichmentBackupSummary>({ words: 0, dictionaryWords: dictionary.size, audio: 0, events: 0, reviews: 0, collocations: 0, collocationAudio: 0, tutorExplanations: 0, tutorAudio: 0, sentences: 0, referenceAudio: 0 });
   const [transferring, setTransferring] = useState<'export' | 'import' | 'verify' | null>(null);
   const [driveBusy, setDriveBusy] = useState(false);
   const [progress, setProgress] = useState<{ label: string; done: number; total: number; percent?: boolean } | null>(null);
@@ -252,7 +252,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
         }
       }
       releaseLater();
-      setStatus(`Backup completo${cloudNote} · ${result.summary.dictionaryWords} palabras de diccionario, ${result.summary.words} en tu colección y ${result.summary.audio} audios.`);
+      setStatus(`Backup completo${cloudNote} · ${result.summary.dictionaryWords} palabras de diccionario, ${result.summary.words} en tu colección, ${result.summary.sentences} oraciones y ${result.summary.audio} audios.`);
     } catch (reason) {
       setStatus(reason instanceof Error ? reason.message : 'No se pudo exportar el backup.');
     } finally {

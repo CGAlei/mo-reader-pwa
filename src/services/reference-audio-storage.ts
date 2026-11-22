@@ -1,6 +1,7 @@
 import { isReferenceAudioRecord, type ReferenceAudioRecord } from '../domain/reference-audio';
 import { markBackupDirty } from './backup-status';
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
+import { loadAllReferences } from './word-references-storage';
 
 function requestResult<T>(request: IDBRequest<T>, message: string): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -58,6 +59,22 @@ export async function deleteReferenceAudio(key: string): Promise<void> {
     database.close();
   }
   markBackupDirty();
+}
+
+/**
+ * Elimina audios TTS que ninguna referencia usa. Se llama al borrar una
+ * palabra y después de regenerar una voz distinta.
+ */
+export async function deleteOrphanedReferenceAudio(): Promise<number> {
+  const [references, records] = await Promise.all([loadAllReferences(), listReferenceAudio()]);
+  const used = new Set(references.flatMap((reference) => reference.audio.kind === 'tts' ? [reference.audio.key] : []));
+  let deleted = 0;
+  for (const record of records) {
+    if (used.has(record.key)) continue;
+    await deleteReferenceAudio(record.key);
+    deleted += 1;
+  }
+  return deleted;
 }
 
 export async function listReferenceAudio(): Promise<ReferenceAudioRecord[]> {

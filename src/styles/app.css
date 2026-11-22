@@ -543,6 +543,8 @@ button.import-button { color: inherit; }
 .word-references-progress { margin: 0; color: var(--mo-accent); font-size: 12px; line-height: 1.35; text-align: center; }
 .word-references-error { margin: 0; color: var(--mo-danger, #c86b67); font-size: 12px; line-height: 1.35; text-align: center; }
 .word-references-note { margin: 2px 0 0; color: var(--mo-muted); font-size: 11.5px; line-height: 1.35; text-align: center; }
+.word-references-continue { margin-left: 6px; padding: 0; border: 0; background: none; color: var(--mo-accent); cursor: pointer; font-size: inherit; text-decoration: underline; }
+.word-references-continue:disabled { cursor: default; opacity: 0.5; }
 .word-reference { display: flex; align-items: flex-start; gap: 14px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--mo-accent) 22%, var(--mo-border)); border-radius: 16px; background: linear-gradient(135deg, color-mix(in srgb, var(--mo-accent) 8%, var(--mo-panel)), color-mix(in srgb, var(--mo-panel) 97%, black)); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12); }
 .word-reference.playing { border-color: color-mix(in srgb, var(--mo-accent) 58%, var(--mo-border)); }
 .word-reference-play { flex: 0 0 auto; min-width: 88px; min-height: 48px; padding: 0 12px; border: 1px solid var(--mo-border); border-radius: 14px; background: color-mix(in srgb, var(--mo-panel) 80%, transparent); color: var(--mo-accent); cursor: pointer; font-size: 12.5px; font-weight: 650; line-height: 1.2; white-space: nowrap; }

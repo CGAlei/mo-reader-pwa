@@ -4,6 +4,7 @@ import { DEFAULT_AI_SETTINGS } from '../src/domain/enrichment';
 import bundledLexiconText from '../src/assets/lexicon-core.v1.jsonl?raw';
 import { parseDictionaryText } from '../src/domain/dictionary-parser';
 import { dictionaryToLexicalEntries } from '../src/services/dictionary-backup';
+import { createSentenceReference } from '../src/domain/word-references';
 
 const insight = {
   version: 2,
@@ -23,7 +24,7 @@ describe('backup de contenido enriquecido', () => {
 
   it('normaliza un backup anterior sin exigir los nuevos registros', () => {
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 1, exportedAt: '2026-09-01T00:00:00.000Z', insights: [insight], events: [], audio: [] });
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.records).toEqual([]);
   });
 
@@ -31,7 +32,7 @@ describe('backup de contenido enriquecido', () => {
     const legacyInsight = { ...insight, word: '复苏', pinyin: '' };
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 2, exportedAt: '2026-09-01T00:00:00.000Z', insights: [legacyInsight], events: [], audio: [], records: [{ version: 1, word: '复苏', pinyin: '', meaning: 'recuperación', firstSeenAt: '2026-09-01T00:00:00.000Z', lastSeenAt: '2026-09-01T00:00:00.000Z', tapCount: 1, longPressCount: 1, insightGenerationCount: 1, audioPlayCount: 0, interestScore: 8, favorite: false, hasInsight: true, hasAudio: false, sessionIds: [] }], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS });
     expect(parsed.records[0].word).toBe('复苏');
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
   });
 
   it('conserva colección, progreso y configuración en la versión nueva', () => {
@@ -62,7 +63,7 @@ describe('backup de contenido enriquecido', () => {
 
   it('acepta un backup transitorio v5 sin incorporar el core estático', () => {
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 5, exportedAt: '2026-09-05T00:00:00.000Z', insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS, srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, lexicon: { path: 'dictionary/lexicon-core.v1.jsonl', schemaVersion: 1, entryCount: 2, sha256: 'abc123' } });
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
   });
 
   it('conserva una definición local generada dentro del único JSON v6', () => {
@@ -81,7 +82,7 @@ describe('backup de contenido enriquecido', () => {
     const dictionary = { version: 1, entries: dictionaryToLexicalEntries(parseDictionaryText(bundledLexiconText)) };
     const listening = { version: 1, settings: { version: 1, group: 'favorites', period: '30d', order: 'recent', direction: 'desc', sessionSize: 20, timerMinutes: 30 }, current: null, history: [] };
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 8, exportedAt: '2026-09-07T00:00:00.000Z', insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS, srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, dictionary, listening });
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.listening?.settings.group).toBe('favorites');
     const legacy = parseBackupManifest({ app: 'mo-reader-pwa', version: 7, exportedAt: '2026-09-06T00:00:00.000Z', insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS, srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, dictionary });
     expect(legacy.listening).toBeNull();
@@ -124,7 +125,7 @@ describe('backup de contenido enriquecido', () => {
   });
 
   it('rechaza versiones o fichas dañadas antes de tocar IndexedDB', () => {
-    expect(() => parseBackupManifest({ app: 'mo-reader-pwa', version: 16, insights: [], events: [], audio: [] })).toThrow(/compatible/);
+    expect(() => parseBackupManifest({ app: 'mo-reader-pwa', version: 17, insights: [], events: [], audio: [] })).toThrow(/compatible/);
     expect(() => parseBackupManifest({ app: 'mo-reader-pwa', version: 1, insights: [{ version: 2, word: '坏' }], events: [], audio: [] })).toThrow(/dañados/);
   });
 
@@ -174,7 +175,7 @@ describe('backup de contenido enriquecido', () => {
       tutorExplanations: [tutorExplanation],
       tutorAudio,
     });
-    expect(parsed.version).toBe(15);
+    expect(parsed.version).toBe(16);
     expect(parsed.tutorExplanations).toHaveLength(1);
     expect(parsed.tutorExplanations[0].targetWord).toBe('呈现');
     expect(parsed.tutorAudio).toHaveLength(1);
@@ -212,6 +213,64 @@ describe('backup de contenido enriquecido', () => {
       contextualExplanations: [], contextualAudio: [], contextualActivity: [], collocations: [], collocationAudio: [], collocationActivity: [],
       tutorExplanations: [], tutorAudio: [], sessionTranslations: [{ version: 2 }],
     })).toThrow(/traducciones locales/);
+  });
+
+  it('incluye oraciones y audios TTS en backups v16', () => {
+    const dictionary = { version: 1, entries: dictionaryToLexicalEntries(parseDictionaryText(bundledLexiconText)) };
+    const reference = createSentenceReference({
+      word: '啃老',
+      sentence: {
+        text: '新型啃老现象。',
+        normalizedText: '新型啃老现象.',
+        translation: 'El nuevo fenómeno de vivir de los padres.',
+        start: 10,
+        end: 14,
+        words: ['新型', '啃老', '现象'],
+        audioStart: 9.85,
+        audioEnd: 14.3,
+      },
+      session: {
+        sessionId: 'historia::啃老',
+        sessionName: '啃老',
+        libraryId: 'biblioteca-test',
+        folderPath: 'Importado/啃老',
+      },
+      now: '2026-11-22T10:00:00.000Z',
+    });
+    const tts = {
+      version: 1,
+      key: 'tts-key',
+      sentenceId: reference.id,
+      text: reference.text,
+      provider: 'elevenlabs',
+      voice: 'voz',
+      model: 'eleven_v3',
+      mimeType: 'audio/mpeg',
+      bytes: 3,
+      durationSeconds: 1.2,
+      sha256: 'abc',
+      generatedAt: '2026-11-22T11:00:00.000Z',
+      status: 'complete',
+      file: 'reference-audio/tts-key.mp3',
+    };
+    const base = {
+      app: 'mo-reader-pwa',
+      version: 16,
+      exportedAt: '2026-11-22T12:00:00.000Z',
+      insights: [], events: [], audio: [], records: [], readerState: { progress: {}, preferences: {}, lastSessionId: null }, aiSettings: DEFAULT_AI_SETTINGS,
+      srs: { cards: [], logs: [], settings: { version: 1, requestRetention: 0.9, sessionSize: 10, group: 'all', order: 'due' } }, dictionary,
+      listening: { version: 3, settings: { version: 1, group: 'all', period: '30d', order: 'recent', direction: 'desc', sessionSize: 20, timerMinutes: 30 }, current: null, sessionPreview: null, history: [], exposureEvents: [] },
+      contextualExplanations: [], contextualAudio: [], contextualActivity: [], collocations: [], collocationAudio: [], collocationActivity: [],
+      tutorExplanations: [], tutorAudio: [], sessionTranslations: [], sentences: [reference], referenceAudio: [tts],
+    };
+    const parsed = parseBackupManifest(base);
+    expect(parsed.sentences).toHaveLength(1);
+    expect(parsed.sentences[0].sources[0].audioStart).toBe(9.85);
+    expect(parsed.referenceAudio).toHaveLength(1);
+    expect(parsed.referenceAudio[0].file).toBe('reference-audio/tts-key.mp3');
+
+    expect(() => parseBackupManifest({ ...base, sentences: [{ ...reference, words: 'roto' }] })).toThrow(/oraciones dañadas/);
+    expect(() => parseBackupManifest({ ...base, referenceAudio: [{ ...tts, bytes: 0 }] })).toThrow(/audios TTS dañados/);
   });
 
   it('rechaza un historial de escucha v8 incompleto', () => {

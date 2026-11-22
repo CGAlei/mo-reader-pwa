@@ -67,7 +67,7 @@ export async function audioDurationSeconds(blob: Blob): Promise<number> {
 }
 
 export async function sha256Hex(blob: Blob): Promise<string> {
-  if (!globalThis.crypto?.subtle) throw new Error('El navegador no puede verificar la integridad del audio.');
+  if (!globalThis.crypto?.subtle) throw new Error('El navegador no puede verificar la integridad del audio. Abre Mo Reader en localhost o HTTPS.');
   const digest = await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }

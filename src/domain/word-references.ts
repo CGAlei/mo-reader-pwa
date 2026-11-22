@@ -86,7 +86,10 @@ export function createSentenceReference(input: CreateSentenceReferenceInput): Se
 }
 
 function sourceKey(source: SentenceSource): string {
-  return `${source.sessionId}\u0000${source.start.toFixed(3)}\u0000${source.end.toFixed(3)}`;
+  // Una misma oración puede aparecer varias veces en la misma sesión. Para el
+  // usuario sigue siendo una sola fuente; nos quedamos con la aparición más
+  // reciente.
+  return source.sessionId;
 }
 
 function mergeSources(left: readonly SentenceSource[], right: readonly SentenceSource[]): SentenceSource[] {

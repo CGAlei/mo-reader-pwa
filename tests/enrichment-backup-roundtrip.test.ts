@@ -4,6 +4,8 @@ import { createEnrichmentBackup, restoreEnrichmentBackup, verifyEnrichmentBackup
 import { DATABASE_STORES, openMoReaderDatabase } from '../src/services/database';
 import { parseDictionaryText } from '../src/domain/dictionary-parser';
 import { collocationKey } from '../src/domain/collocation';
+import { createSentenceReference } from '../src/domain/word-references';
+import { buildReferenceAudioRecord, sha256Hex } from '../src/services/reference-audio-generation';
 import bundledLexiconText from '../src/assets/lexicon-core.v1.jsonl?raw';
 
 const insight = {
@@ -94,19 +96,71 @@ describe('backup: ciclo completo exportar/verificar/restaurar', () => {
       durationSeconds: 12, source: 'azure-speech', voice: 'zh-CN-YunxiNeural', generatedAt: '2026-10-01T00:00:00.000Z',
     }, tutorId);
 
+    const referenceBytes = new Uint8Array([5, 5, 5, 5, 5]);
+    const referenceBlob = new Blob([referenceBytes], { type: 'audio/mpeg' });
+    const referenceSha = await sha256Hex(referenceBlob);
+    const baseReference = createSentenceReference({
+      word: '学习',
+      sentence: {
+        text: '我每天学习汉语。',
+        normalizedText: '我每天学习汉语.',
+        translation: 'Estudio chino todos los días.',
+        start: 10,
+        end: 14,
+        words: ['我', '每天', '学习', '汉语'],
+        audioStart: 9.85,
+        audioEnd: 14.3,
+      },
+      session: {
+        sessionId: 'historia::学习',
+        sessionName: '学习',
+        libraryId: 'biblioteca-test',
+        folderPath: 'Importado/学习',
+      },
+      now: '2026-10-01T00:00:00.000Z',
+    });
+    const referenceTts = buildReferenceAudioRecord({
+      reference: baseReference,
+      generated: { audio: referenceBlob, provider: 'elevenlabs', voice: 'voz', model: 'eleven_v3', characterCount: 8 },
+      durationSeconds: 1.5,
+      sha256: referenceSha,
+      now: '2026-10-01T01:00:00.000Z',
+    });
+    const sentenceReference = {
+      ...baseReference,
+      audio: {
+        kind: 'tts' as const,
+        key: referenceTts.key,
+        provider: referenceTts.provider,
+        voice: referenceTts.voice,
+        model: referenceTts.model,
+        mimeType: referenceTts.mimeType,
+        bytes: referenceTts.bytes,
+        durationSeconds: referenceTts.durationSeconds,
+        sha256: referenceTts.sha256,
+        generatedAt: referenceTts.generatedAt,
+      },
+    };
+    await putValue(DATABASE_STORES.wordReferences, sentenceReference, sentenceReference.id);
+    await putValue(DATABASE_STORES.referenceAudio, referenceTts, referenceTts.key);
+
     const createProgress: Array<{ done: number; total: number }> = [];
     const { blob, summary, cleanup } = await createEnrichmentBackup(dictionary, (done, total) => createProgress.push({ done, total }));
     expect(blob.type).toBe('application/zip');
-    expect(summary.audio).toBe(3);
+    expect(summary.audio).toBe(4);
     expect(summary.tutorExplanations).toBe(1);
     expect(summary.tutorAudio).toBe(1);
+    expect(summary.sentences).toBe(1);
+    expect(summary.referenceAudio).toBe(1);
     expect(summary.dictionaryWords).toBe(dictionary.size);
     expect(createProgress.length).toBeGreaterThan(0);
     expect(createProgress.at(-1)!.done).toBe(createProgress.at(-1)!.total);
 
     const file = new File([blob], 'mo-reader-backup.zip', { type: 'application/zip' });
     const verified = await verifyEnrichmentBackup(file);
-    expect(verified.audio).toBe(3);
+    expect(verified.audio).toBe(4);
+    expect(verified.sentences).toBe(1);
+    expect(verified.referenceAudio).toBe(1);
     expect(verified.words).toBeGreaterThan(0);
 
     // Simulamos pérdida del audio y restauramos desde el ZIP.
@@ -115,11 +169,15 @@ describe('backup: ciclo completo exportar/verificar/restaurar', () => {
     await deleteValue(DATABASE_STORES.collocationAudio, collocationId);
     await deleteValue(DATABASE_STORES.tutorExplanations, tutorId);
     await deleteValue(DATABASE_STORES.tutorAudio, tutorId);
+    await deleteValue(DATABASE_STORES.wordReferences, sentenceReference.id);
+    await deleteValue(DATABASE_STORES.referenceAudio, referenceTts.key);
     expect(await readValue(DATABASE_STORES.insightAudio, '学习')).toBeUndefined();
 
     const restoreProgress: Array<{ done: number; total: number }> = [];
     const restored = await restoreEnrichmentBackup(file, (done, total) => restoreProgress.push({ done, total }));
-    expect(restored.audio).toBe(3);
+    expect(restored.audio).toBe(4);
+    expect(restored.sentences).toBe(1);
+    expect(restored.referenceAudio).toBe(1);
     expect(restoreProgress.at(-1)!.done).toBe(restoreProgress.at(-1)!.total);
 
     const stored = await readValue<Blob>(DATABASE_STORES.insightAudio, '学习');
@@ -139,6 +197,12 @@ describe('backup: ciclo completo exportar/verificar/restaurar', () => {
     expect(restoredTutor?.targetWord).toBe('学习');
     const restoredTutorAudio = await readValue<{ audio: Blob }>(DATABASE_STORES.tutorAudio, tutorId);
     expect([...new Uint8Array(await restoredTutorAudio!.audio.arrayBuffer())]).toEqual([...tutorBytes]);
+
+    const restoredReference = await readValue<{ audio: { kind: string; key?: string } }>(DATABASE_STORES.wordReferences, sentenceReference.id);
+    expect(restoredReference?.audio.kind).toBe('tts');
+    expect(restoredReference?.audio.key).toBe(referenceTts.key);
+    const restoredReferenceAudio = await readValue<{ audio: Blob }>(DATABASE_STORES.referenceAudio, referenceTts.key);
+    expect([...new Uint8Array(await restoredReferenceAudio!.audio.arrayBuffer())]).toEqual([...referenceBytes]);
 
     await cleanup();
   });

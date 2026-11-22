@@ -152,6 +152,10 @@ describe('búsqueda de oraciones en las sesiones cargadas', () => {
     expect(result.limitReached).toBe(true);
     expect(result.references).toHaveLength(1);
     expect(result.scannedSessions).toBe(1);
+
+    const continued = await searchSessionsForWord({ word, sessions: [first, second], libraryId: 'biblioteca-test', safetyLimit: 3 });
+    expect(continued.limitReached).toBe(false);
+    expect(continued.references).toHaveLength(2);
   });
 
   it('usa el parsed actual sin volver a leer el JSON de la sesión', async () => {
