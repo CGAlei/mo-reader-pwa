@@ -64,6 +64,7 @@ import { deleteSessionTranslation, loadSessionTranslation, saveSessionTranslatio
 import { createSessionSentenceIndex, saveSessionSentenceIndex, sessionSearchSignature } from '../services/session-sentence-index';
 import { sortReferencesForWord } from '../domain/reference-display';
 import { referenceSearchWarning } from '../domain/reference-policy';
+import { PLAYBACK_SPEEDS, normalizePlaybackSpeed } from '../domain/playback';
 import { mergeReferenceLists, type SentenceReference } from '../domain/word-references';
 import { deleteReferencesForWord, loadReferencesForWord } from '../services/word-references-storage';
 import { searchSessionsForWord } from '../services/session-reference-search';
@@ -72,7 +73,6 @@ import { generateReferenceAudio } from '../services/reference-audio-generation';
 import { validateUploadedSessionAudio } from '../services/audio-validation';
 import bundledLexiconText from '../assets/lexicon-core.v1.jsonl?raw';
 
-const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const DEFAULT_PREFERENCES = { speed: 1, volume: 1, fontSize: 34, fontFamily: 'Taipei', showSubtitles: true, showSavedWords: false, sessionListeningPreview: false, theme: 'sage-mist', effects: 'full', controlsMode: 'compact' as const, subtitleColor: DEFAULT_SUBTITLE_COLOR, subtitleFontSize: AUTO_SUBTITLE_FONT_SIZE };
 const KARAOKE_SAMPLE_INTERVAL_MS = 32;
 const TAP_DELAY_MS = 260;
@@ -260,7 +260,7 @@ export function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(initialPreferences.speed);
+  const [speed, setSpeed] = useState(() => normalizePlaybackSpeed(initialPreferences.speed));
   const [volume, setVolume] = useState(initialPreferences.volume);
   const [showSubtitles, setShowSubtitles] = useState(initialPreferences.showSubtitles);
   const [showSavedWords, setShowSavedWords] = useState(initialPreferences.showSavedWords);
@@ -2743,7 +2743,7 @@ export function App() {
             <div className="primary-controls"><button onClick={() => jumpWords(-4)}>−4</button><button className="play-button" onClick={togglePlayback}>{playing ? 'Pausa' : 'Play'}</button><button onClick={() => jumpWords(4)}>+4</button></div>
             <PlaybackTimeline audioRef={audioRef} duration={duration} playing={playing} position={currentTime} onSeek={seekTo} />
             {controlsMode === 'expanded' && <div className="secondary-controls">
-              <label>Velocidad<select value={speed} onChange={(event) => { const value = Number(event.currentTarget.value); setSpeed(value); if (audioRef.current) audioRef.current.playbackRate = value; }}>{SPEEDS.map((value) => <option value={value} key={value}>{value}×</option>)}</select></label>
+              <label>Velocidad<select value={speed} onChange={(event) => { const value = normalizePlaybackSpeed(Number(event.currentTarget.value)); setSpeed(value); if (audioRef.current) audioRef.current.playbackRate = value; }}>{PLAYBACK_SPEEDS.map((value) => <option value={value} key={value}>{value}×</option>)}</select></label>
               <label>Volumen<input type="range" min="0" max="1" step="0.05" value={volume} onChange={(event) => { const value = Number(event.currentTarget.value); setVolume(value); if (audioRef.current) audioRef.current.volume = value; }}/></label>
               <label>Texto<input type="range" min="20" max="60" step="1" value={fontSize} onChange={(event) => setFontSize(Number(event.currentTarget.value))}/></label>
               <label>Fuente<select value={fontFamily} onChange={(event) => setFontFamily(event.currentTarget.value)}>{READER_FONTS.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>

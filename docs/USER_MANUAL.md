@@ -14,9 +14,11 @@ Dentro de cada tema se muestran:
 
 ## Lectura y palabras
 
-Abre una sesión para usar karaoke, velocidad y subtítulos. Toca una palabra
-para guardarla en **Mis palabras**, marcarla como favorita o enviarla al repaso
-SRS. Las fichas nuevas de IA son provisionales hasta revisarlas.
+Abre una sesión para usar karaoke, velocidad y subtítulos. La velocidad usa
+**0.8×, 0.9× y 1×** para evitar la distorsión de voces a velocidades extremas.
+Toca una palabra para guardarla en **Mis palabras**, marcarla como favorita o
+enviarla al repaso SRS. Las fichas nuevas de IA son provisionales hasta
+revisarlas.
 
 ## Oraciones de contexto
 
