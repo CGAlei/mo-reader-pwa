@@ -5,6 +5,7 @@ import { listAdultMandarinVoices, type AzureVoice } from '../services/azure-spee
 import { getOpenRouterKeyInfo, testConfiguredOpenRouterModels, type OpenRouterKeyInfo } from '../services/openrouter';
 import { createEnrichmentBackup, getEnrichmentBackupSummary, restoreEnrichmentBackup, verifyEnrichmentBackup, type EnrichmentBackupSummary } from '../services/enrichment-backup';
 import { getBackupStatus, type BackupStatus } from '../services/backup-status';
+import { deleteOrphanedReferenceAudio } from '../services/reference-audio-storage';
 import { formatBytes, getStorageEstimate, type StorageEstimate } from '../services/storage';
 import { getDriveSettings, isDriveConnected } from '../services/drive-auth';
 import { uploadDriveBackup } from '../services/drive-backup';
@@ -59,6 +60,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
   const [ttsTab, setTtsTab] = useState<'azure' | 'elevenlabs'>('elevenlabs');
   const [backupSummary, setBackupSummary] = useState<EnrichmentBackupSummary>({ words: 0, dictionaryWords: dictionary.size, audio: 0, events: 0, reviews: 0, collocations: 0, collocationAudio: 0, tutorExplanations: 0, tutorAudio: 0, sentences: 0, referenceAudio: 0 });
   const [transferring, setTransferring] = useState<'export' | 'import' | 'verify' | null>(null);
+  const [cleaningReferences, setCleaningReferences] = useState(false);
   const [driveBusy, setDriveBusy] = useState(false);
   const [progress, setProgress] = useState<{ label: string; done: number; total: number; percent?: boolean } | null>(null);
   const [backupStatus, setBackupStatus] = useState<BackupStatus>(() => getBackupStatus());
@@ -275,7 +277,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
       setBackupSummary({ ...await getEnrichmentBackupSummary(dictionaryWords), dictionaryWords });
       setBackupStatus(getBackupStatus());
       onDataRestored();
-      setStatus(`Restauración completa ✓ · ${dictionaryWords} palabras de diccionario, ${restored.words} en tu colección y ${restored.audio} audios recuperados.`);
+      setStatus(`Restauración completa ✓ · ${dictionaryWords} palabras de diccionario, ${restored.words} en tu colección, ${restored.sentences} oraciones y ${restored.audio} audios recuperados.`);
     } catch (reason) {
       setStatus(reason instanceof Error ? reason.message : 'No se pudo restaurar el backup.');
     } finally {
@@ -290,12 +292,30 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
     setStatus('Comprobando el backup sin modificar tus datos…');
     try {
       const verified = await verifyEnrichmentBackup(file);
-      setStatus(`Backup íntegro ✓ · ${verified.dictionaryWords} palabras de diccionario, ${verified.words} en tu colección y ${verified.audio} audios listos para restaurar.`);
+      setStatus(`Backup íntegro ✓ · ${verified.dictionaryWords} palabras de diccionario, ${verified.words} en tu colección, ${verified.sentences} oraciones y ${verified.audio} audios listos para restaurar.`);
     } catch (reason) {
       setStatus(reason instanceof Error ? reason.message : 'No se pudo comprobar el backup.');
     } finally {
       setTransferring(null);
       if (verifyInputRef.current) verifyInputRef.current.value = '';
+    }
+  }
+
+  async function cleanOrphanedReferences(): Promise<void> {
+    if (cleaningReferences) return;
+    setCleaningReferences(true);
+    setStatus('Buscando audios TTS huérfanos…');
+    try {
+      const deleted = await deleteOrphanedReferenceAudio();
+      setBackupSummary(await getEnrichmentBackupSummary(dictionary.size));
+      setBackupStatus(getBackupStatus());
+      setStatus(deleted > 0
+        ? `Limpieza completada: ${deleted} ${deleted === 1 ? 'audio TTS huérfano eliminado' : 'audios TTS huérfanos eliminados'}.`
+        : 'No había audios TTS huérfanos.');
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'No se pudieron limpiar los audios TTS huérfanos.');
+    } finally {
+      setCleaningReferences(false);
     }
   }
 
@@ -484,7 +504,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
 
           <section className="settings-group backup-group">
             <div className="settings-group-heading"><strong>Datos y backup</strong><span>{backupSummary.words} palabras · {backupSummary.audio} audios · {backupSummary.reviews} repasos</span></div>
-            <p className="backup-storage-note">Incluye {backupSummary.collocations} palabras con combinaciones ({backupSummary.collocationAudio} audios) y {backupSummary.tutorExplanations} explicaciones del tutor ({backupSummary.tutorAudio} audios).</p>
+            <p className="backup-storage-note">Incluye {backupSummary.sentences} oraciones de contexto ({backupSummary.referenceAudio} audios TTS), {backupSummary.collocations} palabras con combinaciones ({backupSummary.collocationAudio} audios) y {backupSummary.tutorExplanations} explicaciones del tutor ({backupSummary.tutorAudio} audios).</p>
             <p>El ZIP contiene un único JSON con palabras generadas, favoritos, estadísticas, progreso de lectura, tarjetas, repaso, historial de escucha y configuración, más los audios TTS. Nunca incluye tus API keys.</p>
             <p className={backupStatus.pendingChanges ? 'backup-pending' : 'backup-current'}>{backupStatus.pendingChanges ? `${backupStatus.pendingChanges} cambios sin respaldar` : backupStatus.lastBackupAt ? `Backup actualizado · ${new Date(backupStatus.lastBackupAt).toLocaleDateString()}` : 'Todavía no se creó un backup'}</p>
             {storageEstimate && <p className="backup-storage-note">Uso local: {formatBytes(storageEstimate.usage)} de {formatBytes(storageEstimate.quota)} disponibles.</p>}
@@ -493,6 +513,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
               <button type="button" disabled={transferring !== null || driveBusy} onClick={() => void exportBackup()}>{transferring === 'export' ? 'Preparando…' : 'Exportar backup'}</button>
               <button type="button" disabled={transferring !== null || driveBusy} onClick={() => backupInputRef.current?.click()}>{transferring === 'import' ? 'Restaurando…' : 'Restaurar backup'}</button>
               <button type="button" disabled={transferring !== null || driveBusy} onClick={() => verifyInputRef.current?.click()}>{transferring === 'verify' ? 'Comprobando…' : 'Comprobar backup'}</button>
+              <button type="button" disabled={cleaningReferences || transferring !== null || driveBusy} onClick={() => void cleanOrphanedReferences()}>{cleaningReferences ? 'Limpiando…' : 'Limpiar audios TTS huérfanos'}</button>
               <input ref={backupInputRef} className="hidden-input" type="file" accept=".zip,application/zip" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importBackup(file); }} />
               <input ref={verifyInputRef} className="hidden-input" type="file" accept=".zip,application/zip" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void verifyBackup(file); }} />
             </div>

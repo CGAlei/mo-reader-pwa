@@ -204,6 +204,29 @@ function tutorAudioFileName(key: string): string {
   return `tutor-audio/${encodeURIComponent(key)}.mp3`;
 }
 
+/**
+ * Verifica los TTS en paralelo acotado. El SHA-256 de cada clip es barato,
+ * pero hacerlo de uno en uno con cientos de frases suma segundos al backup.
+ */
+async function verifyReferenceAudioRecords(records: readonly ReferenceAudioRecord[]): Promise<ReferenceAudioRecord[]> {
+  const valid: ReferenceAudioRecord[] = [];
+  const concurrency = 4;
+  for (let index = 0; index < records.length; index += concurrency) {
+    const chunk = records.slice(index, index + concurrency);
+    const results = await Promise.all(chunk.map(async (record) => {
+      if (!isReferenceAudioRecord(record)) return null;
+      if (record.audio.size !== record.bytes) return null;
+      try {
+        return await sha256Hex(record.audio) === record.sha256 ? record : null;
+      } catch {
+        return null;
+      }
+    }));
+    for (const record of results) if (record) valid.push(record);
+  }
+  return valid;
+}
+
 function legacyRecords(manifest: Pick<EnrichmentBackupManifest, 'insights' | 'events' | 'audio'>): WordRecord[] {
   const records = new Map<string, WordRecord>();
   const ensure = (word: string, at: string): WordRecord => {
@@ -511,17 +534,7 @@ export async function createEnrichmentBackup(dictionary: DictionaryIndex, onProg
       return { ...metadata, file: tutorAudioFileName(record.key) };
     });
     const validSentences = wordReferences.filter(isSentenceReference);
-    const validReferenceAudio: ReferenceAudioRecord[] = [];
-    for (const record of referenceAudioRecords) {
-      if (!isReferenceAudioRecord(record)) continue;
-      if (record.audio.size !== record.bytes) continue;
-      try {
-        if (await sha256Hex(record.audio) !== record.sha256) continue;
-      } catch {
-        continue;
-      }
-      validReferenceAudio.push(record);
-    }
+    const validReferenceAudio = await verifyReferenceAudioRecords(referenceAudioRecords);
     const referenceAudioBackup: ReferenceAudioBackupEntry[] = validReferenceAudio.map((record) => {
       const { audio: _audio, ...metadata } = record;
       return { ...metadata, file: referenceAudioFileName(record.key) };

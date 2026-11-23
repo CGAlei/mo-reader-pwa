@@ -68,13 +68,25 @@ export async function deleteReferenceAudio(key: string): Promise<void> {
 export async function deleteOrphanedReferenceAudio(): Promise<number> {
   const [references, records] = await Promise.all([loadAllReferences(), listReferenceAudio()]);
   const used = new Set(references.flatMap((reference) => reference.audio.kind === 'tts' ? [reference.audio.key] : []));
-  let deleted = 0;
-  for (const record of records) {
-    if (used.has(record.key)) continue;
-    await deleteReferenceAudio(record.key);
-    deleted += 1;
+  const orphaned = records.filter((record) => !used.has(record.key));
+  if (orphaned.length === 0) return 0;
+  if (typeof indexedDB === 'undefined') return 0;
+
+  const database = await openMoReaderDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(DATABASE_STORES.referenceAudio, 'readwrite');
+      const store = transaction.objectStore(DATABASE_STORES.referenceAudio);
+      for (const record of orphaned) store.delete(record.key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error('No se pudieron limpiar los audios TTS huérfanos.'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('La limpieza de audios TTS fue cancelada.'));
+    });
+  } finally {
+    database.close();
   }
-  return deleted;
+  markBackupDirty();
+  return orphaned.length;
 }
 
 export async function listReferenceAudio(): Promise<ReferenceAudioRecord[]> {
