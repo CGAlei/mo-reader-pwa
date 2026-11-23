@@ -1,6 +1,9 @@
 import { finiteNumber, isRecord, nonEmptyString } from './guards';
 import type { ParsedSession, SubtitleSegment, WordTiming } from './models';
 
+const WORD_CONTENT = /[\p{Script=Han}\p{Letter}\p{Number}]/u;
+const PUNCTUATION_ONLY = /^[。！？.!?，、；：,;:“”‘’「」『』【】《》〈〉（）()［］｛｝{}"'\-—…\s]+$/u;
+
 export function buildTimedSubtitleSegments(words: readonly WordTiming[]): SubtitleSegment[] {
   const segments: SubtitleSegment[] = [];
   let current: WordTiming[] = [];
@@ -15,10 +18,29 @@ export function buildTimedSubtitleSegments(words: readonly WordTiming[]): Subtit
     const clauseEnd = /^[，、；：,;:]+$/.test(word.text);
     const longGap = Boolean(next && next.start - word.end > 1.2);
     const duration = word.end - start;
-    const shouldSplit = sentenceEnd || (clauseEnd && (text.length >= 10 || duration >= 3)) || longGap || text.length >= 40 || index === words.length - 1;
+    // Si la siguiente palabra es puntuación, no cortamos por longitud: la
+    // puntuación debe viajar con la frase que cierra.
+    const nextIsPunctuation = Boolean(next && PUNCTUATION_ONLY.test(next.text.trim()));
+    const shouldSplit = sentenceEnd
+      || (clauseEnd && (text.length >= 10 || duration >= 3))
+      || longGap
+      || (text.length >= 40 && !nextIsPunctuation)
+      || index === words.length - 1;
     if (!shouldSplit) return;
     const clean = text.trim();
-    if (clean) segments.push({ text: clean, start, end: word.end });
+    if (clean) {
+      if (!WORD_CONTENT.test(clean)) {
+        // Un segmento formado solo por puntuación no se puede traducir.
+        // Se anexa al anterior para no romper el lote de traducción.
+        const previous = segments[segments.length - 1];
+        if (previous) {
+          previous.text += clean;
+          previous.end = Math.max(previous.end, word.end);
+        }
+      } else {
+        segments.push({ text: clean, start, end: word.end });
+      }
+    }
     current = [];
     text = '';
     start = -1;

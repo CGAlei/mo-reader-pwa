@@ -3,7 +3,7 @@ import type { SubtitleSegment } from '../domain/models';
 import { isRecord, nonEmptyString } from '../domain/guards';
 import { timedFetch } from './request-safety';
 import { nonReasoningCompletion } from './openrouter-request';
-import { assertTranslationsClean, clearDirtyTranslations, isCleanTranslation, seedTranslations } from '../domain/subtitle-integrity';
+import { assertTranslationsClean, hasTranslatableContent, isCleanTranslation, seedTranslations, type TranslationSeedSegment } from '../domain/subtitle-integrity';
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
 
 const API_BASE = 'https://openrouter.ai/api/v1';
@@ -35,6 +35,38 @@ interface TranslationJob {
 
 function segmentSignature(segments: readonly SubtitleSegment[]): string {
   return segments.map((segment) => `${segment.start}:${segment.end}:${segment.text}`).join('\n');
+}
+
+function normalizedSource(text: string): string {
+  return text.trim().replace(/[。！？.!?，、；：,;:]+$/u, '').trim();
+}
+
+/**
+ * Reutiliza un trabajo guardado aunque la segmentación haya cambiado por una
+ * corrección de puntuación. Solo acepta coincidencias por tiempo y texto (o
+ * prefijo/sufijo de puntuación), para no aplicar una traducción a otra frase.
+ */
+export function seedFromSavedJob<T extends { start: number; text: string; translation: string }>(
+  base: readonly T[],
+  saved: readonly TranslationSeedSegment[] | null | undefined,
+  tolerance = 0.1,
+): T[] {
+  if (!saved?.length) return base.map((segment) => ({ ...segment, translation: '' }));
+  return base.map((segment) => {
+    const match = saved.find((candidate) => {
+      if (Math.abs(candidate.start - segment.start) >= tolerance) return false;
+      const candidateText = candidate.text.trim();
+      const segmentText = segment.text.trim();
+      return candidateText === segmentText
+        || normalizedSource(candidateText) === normalizedSource(segmentText)
+        || segmentText.startsWith(candidateText)
+        || candidateText.startsWith(segmentText);
+    });
+    return {
+      ...segment,
+      translation: match && isCleanTranslation(match.translation, segment.text) ? match.translation : '',
+    };
+  });
 }
 
 async function readJob(key: string): Promise<TranslationJob | null> {
@@ -98,9 +130,10 @@ export async function translateSessionSegments(
   const signature = segmentSignature(segments);
   const saved = jobKey ? await readJob(jobKey) : null;
   const base = segments.map((segment) => ({ start: segment.start, end: segment.end, text: segment.text, translation: '' }));
-  const output = saved?.signature === signature
-    // Las líneas con hanzi de un trabajo anterior se consideran pendientes.
-    ? clearDirtyTranslations(saved.segments.map((segment) => ({ ...segment })))
+  const output = saved
+    // Aprovecha el trabajo previo aunque la firma haya cambiado por una
+    // corrección de segmentación; las líneas no coincidentes se retraducen.
+    ? seedFromSavedJob(base, saved.segments)
     : seedTranslations(base, seed?.segments ?? null);
   const batchSize = 12;
   const offsets = Array.from({ length: Math.ceil(segments.length / batchSize) }, (_, index) => index * batchSize)
@@ -112,7 +145,9 @@ export async function translateSessionSegments(
   const failureDetails: string[] = [];
 
   const requestTranslation = async (batch: readonly (typeof output)[number][], model: string, repair = false): Promise<string[]> => {
-    const lines = batch.map((segment, index) => `ID ${index}: ${segment.text}`).join('\n');
+    const translatableIndexes = batch.flatMap((segment, index) => hasTranslatableContent(segment.text) ? [index] : []);
+    if (translatableIndexes.length === 0) return batch.map((segment) => segment.text);
+    const lines = translatableIndexes.map((index) => `ID ${index}: ${batch[index].text}`).join('\n');
     const response = await timedFetch(`${API_BASE}/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey.trim()}`, 'Content-Type': 'application/json', 'X-Title': 'Mo Reader' },
@@ -145,9 +180,11 @@ export async function translateSessionSegments(
     try { parsed = JSON.parse(content.replace(/```json|```/gi, '').trim()); } catch { throw new Error(`${model}: JSON inválido.`); }
     const translations = isRecord(parsed) && isRecord(parsed.translations) ? parsed.translations : null;
     if (!translations) throw new Error(`${model}: falta el objeto "translations".`);
-    const values = batch.map((_segment, index) => nonEmptyString(translations[`ID ${index}`]) ?? '');
-    if (values.some((value) => !value)) throw new Error(`${model}: faltan líneas traducidas.`);
-    const dirty = values.flatMap((value, index) => isCleanTranslation(value, batch[index].text) ? [] : [index + 1]);
+    const values = batch.map((segment, index) => hasTranslatableContent(segment.text)
+      ? nonEmptyString(translations[`ID ${index}`]) ?? ''
+      : segment.text);
+    if (values.some((value, index) => hasTranslatableContent(batch[index].text) && !value)) throw new Error(`${model}: faltan líneas traducidas.`);
+    const dirty = values.flatMap((value, index) => hasTranslatableContent(batch[index].text) && !isCleanTranslation(value, batch[index].text) ? [index + 1] : []);
     if (dirty.length) throw new ChineseTextError(`${model}: líneas sin traducir o idénticas al original (${dirty.join(', ')}).`);
     return values;
   };

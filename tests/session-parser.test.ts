@@ -105,6 +105,29 @@ describe('parseSessionJson', () => {
     ]);
   });
 
+  it('no deja un segmento formado solo por puntuación al alcanzar el límite de longitud', () => {
+    const longText = '甲'.repeat(40);
+    const result = buildTimedSubtitleSegments([
+      { text: longText, start: 0, end: 1 },
+      { text: '。', start: 1, end: 1.1 },
+      { text: '乙', start: 1.1, end: 1.3 },
+      { text: '。', start: 1.3, end: 1.4 },
+    ]);
+
+    expect(result.map((segment) => segment.text)).toEqual([`${longText}。`, '乙。']);
+    expect(result.some((segment) => !/[\p{Script=Han}\p{Letter}\p{Number}]/u.test(segment.text))).toBe(false);
+  });
+
+  it('descarta puntuación inicial que no tiene frase a la que unirse', () => {
+    const result = buildTimedSubtitleSegments([
+      { text: '。', start: 0, end: 0.1 },
+      { text: '你好', start: 0.1, end: 0.5 },
+      { text: '。', start: 0.5, end: 0.6 },
+    ]);
+
+    expect(result).toEqual([{ text: '你好。', start: 0.1, end: 0.6 }]);
+  });
+
   it('usa segmentos más finos del archivo de traducción', () => {
     const result = mergeTranslations([{ text: 'texto completo', start: 0, end: 8 }], { segments: [
       { text: '第一句。', start: 0, end: 4, translation: 'Primera frase.' },

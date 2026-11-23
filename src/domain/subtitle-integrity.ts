@@ -1,19 +1,28 @@
 const HANZI = /[\u3400-\u9fff]/;
 const LATIN = /[a-záéíóúüñ]/i;
+const TRANSLATABLE_CONTENT = /[\p{Script=Han}\p{Letter}\p{Number}]/u;
 /** Términos entrecomillados («…», “…”, "...", 「…」, 『…』) que contienen hanzi. */
 
 export function hasHanzi(value: string): boolean {
   return HANZI.test(value);
 }
 
+/** Una línea con solo puntuación o espacios no se puede traducir. */
+export function hasTranslatableContent(value: string): boolean {
+  return TRANSLATABLE_CONTENT.test(value);
+}
+
 /**
  * Traducción aceptable: contiene español, no está vacía y no es el original.
  * Se admiten términos chinos difíciles de traducir (p. ej. «nuevo啃老»),
  * que es el comportamiento que produjo los archivos válidos.
+ *
+ * Las líneas que solo son puntuación son válidas si se conservan tal cual.
  */
 export function isCleanTranslation(value: string, source?: string): boolean {
   const text = value.trim();
   if (!text) return false;
+  if (source !== undefined && !hasTranslatableContent(source)) return text === source.trim();
   if (!LATIN.test(text)) return false;
   if (source !== undefined && text === source.trim()) return false;
   return true;

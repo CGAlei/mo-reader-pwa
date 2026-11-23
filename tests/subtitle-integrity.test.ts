@@ -58,6 +58,13 @@ describe('integridad de traducciones', () => {
     expect(seeded.map((segment) => segment.translation)).toEqual(['Uno.', 'Dos 乙.', '']);
   });
 
+  it('acepta líneas que solo son puntuación cuando se conservan igual', () => {
+    expect(isCleanTranslation('。', '。')).toBe(true);
+    expect(isCleanTranslation('...', '...')).toBe(true);
+    expect(isCleanTranslation('。', '你好。')).toBe(false);
+    expect(dirtyTranslationIndexes(['。', '你好'], ['。', '你好。'])).toEqual([1]);
+  });
+
   it('enumera líneas sin traducir sin dejar pasar nada', () => {
     const values = ['Válida.', 'Con 啃老 dentro.', '啃老'];
     expect(dirtyTranslationIndexes(values)).toEqual([2]);
