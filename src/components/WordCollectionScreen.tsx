@@ -8,7 +8,7 @@ import { WordAudioSheet } from './WordAudioSheet';
 interface WordCollectionScreenProps {
   records: WordRecord[];
   reviewWords: Set<string>;
-  collocationWords: ReadonlySet<string>;
+  referenceWords: ReadonlySet<string>;
   tutorWords: ReadonlySet<string>;
   collocationAudioWords: ReadonlySet<string>;
   tutorAudioWords: ReadonlySet<string>;
@@ -46,7 +46,7 @@ function normalizedTags(value: string): string[] {
   return [...new Set(value.split(',').map((tag) => tag.trim()).filter(Boolean))].slice(0, 12);
 }
 
-export function WordCollectionScreen({ records, reviewWords, collocationWords, tutorWords, collocationAudioWords, tutorAudioWords, collectionAudio, loading, playingWord, onBack, onOpen, onConsultWord, onToggleFavorite, onPlayInsightAudio, onPlayCollocationAudio, onPlayTutorAudio, onUpdateOrganization, onDelete, canClassify, onClassify, onToggleReview, onCreateMission }: WordCollectionScreenProps) {
+export function WordCollectionScreen({ records, reviewWords, referenceWords, tutorWords, collocationAudioWords, tutorAudioWords, collectionAudio, loading, playingWord, onBack, onOpen, onConsultWord, onToggleFavorite, onPlayInsightAudio, onPlayCollocationAudio, onPlayTutorAudio, onUpdateOrganization, onDelete, canClassify, onClassify, onToggleReview, onCreateMission }: WordCollectionScreenProps) {
   const [search, setSearch] = useState('');
   const [period, setPeriod] = useState<WordPeriod>('30d');
   const [state, setState] = useState<WordStateFilter>('all');
@@ -70,7 +70,7 @@ export function WordCollectionScreen({ records, reviewWords, collocationWords, t
   const holdRef = useRef<{ pointerId: number; timer: number } | null>(null);
   const suppressOpenRef = useRef(false);
   const batchStopRef = useRef(false);
-  const visible = useMemo(() => queryWordRecords(records, { search, period, state, content, sort, direction, syllables, collocationWords, tutorWords, reviewWords }), [collocationWords, content, direction, period, records, reviewWords, search, sort, state, syllables, tutorWords]);
+  const visible = useMemo(() => queryWordRecords(records, { search, period, state, content, sort, direction, syllables, referenceWords, tutorWords, reviewWords }), [content, direction, period, records, referenceWords, reviewWords, search, sort, state, syllables, tutorWords]);
   const normalizedSearch = search.trim();
   const hasRecordMatch = useMemo(() => records.some((record) => matchesWordSearch(record, search)), [records, search]);
   const canConsultWord = isFreeLookupQuery(search) && !hasRecordMatch;
@@ -207,7 +207,7 @@ export function WordCollectionScreen({ records, reviewWords, collocationWords, t
         </div>
         <div className="word-filter-row compact-filter-bar" aria-label="Filtros de colección">
           <label className="compact-select" title="Estado"><UiIcon name="visibility"/><select aria-label="Estado" value={state} onChange={(event) => { const next = event.currentTarget.value as WordStateFilter; setState(next); if (next === 'review') setPeriod('all'); }}><option value="all">Activas</option><option value="review">En repaso</option><option value="favorite">Favoritas</option><option value="archived">Archivadas</option><option value="ignored">Ignoradas</option></select></label>
-          <label className="compact-select" title="Contenido"><UiIcon name="layers"/><select aria-label="Contenido" value={content} onChange={(event) => setContent(event.currentTarget.value as WordContentFilter)}><option value="all">Todo el contenido</option><option value="audio">Con audio</option><option value="collocations">Con combinaciones</option><option value="tutor">Con tutor</option></select></label>
+          <label className="compact-select" title="Contenido"><UiIcon name="layers"/><select aria-label="Contenido" value={content} onChange={(event) => setContent(event.currentTarget.value as WordContentFilter)}><option value="all">Todo el contenido</option><option value="audio">Con audio</option><option value="sentences">Con oraciones</option><option value="tutor">Con tutor</option></select></label>
           <label className="compact-select pos-filter" title="Tipo"><UiIcon name="type"/><select aria-label="Tipo" value={syllables} onChange={(event) => setSyllables(event.currentTarget.value as WordSyllableFilter)}><option value="all">Todas</option><option value="mono">Monosílabos</option><option value="bi">Bisílabos</option><option value="triPlus">Trisílabos o más</option></select></label>
           <label className="compact-select sort-filter" title="Orden"><UiIcon name="order"/><select aria-label="Orden" value={sort} onChange={(event) => setSort(event.currentTarget.value as WordSort)}><option value="recent">Recientes</option><option value="interest">Interés</option><option value="added">Agregadas</option></select></label>
           <button className="sort-direction" type="button" onClick={() => setDirection((current) => current === 'desc' ? 'asc' : 'desc')} aria-label={direction === 'desc' ? 'Cambiar a orden ascendente' : 'Cambiar a orden descendente'}>{direction === 'desc' ? '↓' : '↑'}</button>

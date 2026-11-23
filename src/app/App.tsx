@@ -66,7 +66,7 @@ import { sortReferencesForWord } from '../domain/reference-display';
 import { referenceSearchWarning } from '../domain/reference-policy';
 import { PLAYBACK_SPEEDS, normalizePlaybackSpeed } from '../domain/playback';
 import { mergeReferenceLists, type SentenceReference } from '../domain/word-references';
-import { deleteReferencesForWord, loadReferencesForWord } from '../services/word-references-storage';
+import { deleteReferencesForWord, loadReferencedWords, loadReferencesForWord } from '../services/word-references-storage';
 import { searchSessionsForWord } from '../services/session-reference-search';
 import { deleteOrphanedReferenceAudio, loadReferenceAudio } from '../services/reference-audio-storage';
 import { generateReferenceAudio } from '../services/reference-audio-generation';
@@ -315,7 +315,7 @@ export function App() {
   const [wordRecordsLoading, setWordRecordsLoading] = useState(false);
   const [collectionPlayingWord, setCollectionPlayingWord] = useState<string | null>(null);
   const [srsCards, setSrsCards] = useState<SrsCardRecord[]>([]);
-  const [collocationWords, setCollocationWords] = useState<ReadonlySet<string>>(() => new Set());
+  const [referenceWords, setReferenceWords] = useState<ReadonlySet<string>>(() => new Set());
   const [tutorWords, setTutorWords] = useState<ReadonlySet<string>>(() => new Set());
   const [collocationAudioWords, setCollocationAudioWords] = useState<ReadonlySet<string>>(() => new Set());
   const [tutorAudioWords, setTutorAudioWords] = useState<ReadonlySet<string>>(() => new Set());
@@ -847,6 +847,7 @@ export function App() {
       } else {
         setReferencesStatus('idle');
       }
+      void loadReferencedWords().then(setReferenceWords).catch(() => undefined);
     } catch (reason) {
       if (controller.signal.aborted || referencesWordRef.current !== target) return;
       setReferencesStatus('error');
@@ -1025,11 +1026,11 @@ export function App() {
       console.warn('[Mo Reader] No se pudo abrir la colección.', reason);
       setWordRecordsLoading(false);
     });
-    void Promise.all([loadAllCollocationSets(), loadCollocationAudioKeys()]).then(([sets, keys]) => {
-      setCollocationWords(new Set(sets.map((set) => set.word)));
+    void Promise.all([loadAllCollocationSets(), loadCollocationAudioKeys(), loadReferencedWords()]).then(([sets, keys, referenced]) => {
       const audioWords = new Set<string>();
       for (const set of sets) if (set.items.some((item) => keys.has(item.id))) audioWords.add(set.word);
       setCollocationAudioWords(audioWords);
+      setReferenceWords(referenced);
     }).catch(() => undefined);
     void refreshTutorArtifacts();
   }, [captureReaderPosition, refreshSrsCards, refreshWordRecords, refreshTutorArtifacts, stopInsightAudio]);
@@ -2434,7 +2435,8 @@ export function App() {
     await deleteTutorExplanationsForWord(record.word);
     await deleteReferencesForWord(record.word);
     await deleteOrphanedReferenceAudio();
-    setCollocationWords((current) => { const next = new Set(current); next.delete(record.word); return next; });
+    setReferenceWords((current) => { const next = new Set(current); next.delete(record.word); return next; });
+    void loadReferencedWords().then(setReferenceWords).catch(() => undefined);
     setTutorWords((current) => { const next = new Set(current); next.delete(record.word); return next; });
     setWordRecords((current) => current.filter((item) => item.word !== record.word));
     setSrsCards((current) => current.filter((item) => item.word !== record.word));
@@ -2665,7 +2667,7 @@ export function App() {
       ) : screen === 'review' ? (
         <SrsReviewScreen cards={srsCards} records={wordRecords} settings={srsSettings} loading={srsLoading || wordRecordsLoading} playingWord={collectionPlayingWord} collocationFavoriteWords={favoriteWords} onBack={closeReview} onSettingsChange={updateSrsSettings} onLoadInsight={loadWordInsight} onRate={rateReviewCard} onPlay={(record) => void playCollectionAudio(record)} onLoadAudio={loadInsightAudio} onLoadCollocationAudio={loadCollocationAudio} onCollocationPlayed={(key) => void recordCollocationPlayed(key)} onLoadTutorAudio={loadTutorAudio} />
       ) : screen === 'words' ? (
-        <WordCollectionScreen records={wordRecords} reviewWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))} collocationWords={collocationWords} tutorWords={tutorWords} collocationAudioWords={collocationAudioWords} tutorAudioWords={tutorAudioWords} collectionAudio={collectionAudio} loading={wordRecordsLoading} playingWord={collectionPlayingWord} canClassify={Boolean(aiSecrets.openRouterApiKey.trim())} onBack={closeWordCollection} onOpen={openCollectionWord} onConsultWord={openFreeWord} onToggleFavorite={toggleRecordFavorite} onPlayInsightAudio={(word) => void playCollectionInsightAudio(word)} onPlayCollocationAudio={(key, word) => void playCollectionCollocationAudio(key, word)} onPlayTutorAudio={(key, word) => void playCollectionTutorAudio(key, word)} onUpdateOrganization={organizeCollectionWord} onDelete={deleteCollectionWord} onClassify={classifyCollectionWord} onToggleReview={toggleCollectionReview} onCreateMission={() => setReusePackageSource('collection')} />
+        <WordCollectionScreen records={wordRecords} reviewWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))} referenceWords={referenceWords} tutorWords={tutorWords} collocationAudioWords={collocationAudioWords} tutorAudioWords={tutorAudioWords} collectionAudio={collectionAudio} loading={wordRecordsLoading} playingWord={collectionPlayingWord} canClassify={Boolean(aiSecrets.openRouterApiKey.trim())} onBack={closeWordCollection} onOpen={openCollectionWord} onConsultWord={openFreeWord} onToggleFavorite={toggleRecordFavorite} onPlayInsightAudio={(word) => void playCollectionInsightAudio(word)} onPlayCollocationAudio={(key, word) => void playCollectionCollocationAudio(key, word)} onPlayTutorAudio={(key, word) => void playCollectionTutorAudio(key, word)} onUpdateOrganization={organizeCollectionWord} onDelete={deleteCollectionWord} onClassify={classifyCollectionWord} onToggleReview={toggleCollectionReview} onCreateMission={() => setReusePackageSource('collection')} />
       ) : screen === 'explanations' ? (
         <ContextualExplanationScreen refreshToken={contextualLibraryRevision} onBack={() => { setScreen('reader'); setLibraryOpen(true); }} onOpen={openSavedContextualExplanation} />
       ) : !parsed ? (

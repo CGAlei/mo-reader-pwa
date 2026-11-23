@@ -71,7 +71,7 @@ describe('colección de palabras', () => {
     expect(trisyllables.map((item) => item.word)).toEqual(['中国人']);
   });
 
-  it('filtra por contenido: audio, combinaciones o tutor', () => {
+  it('filtra por contenido: audio, oraciones o tutor', () => {
     const records = [
       record('学习', 'xuéxí', 'estudiar', { hasAudio: true }),
       record('工作', 'gōngzuò', 'trabajar', { hasInsight: true }),
@@ -79,10 +79,10 @@ describe('colección de palabras', () => {
     ];
     const withAudio = queryWordRecords(records, { search: '', period: 'all', state: 'all', sort: 'recent', direction: 'desc', content: 'audio' });
     const withTutor = queryWordRecords(records, { search: '', period: 'all', state: 'all', sort: 'recent', direction: 'desc', content: 'tutor', tutorWords: new Set(['工作']) });
-    const withCollocations = queryWordRecords(records, { search: '', period: 'all', state: 'all', sort: 'recent', direction: 'desc', content: 'collocations', collocationWords: new Set(['支配']) });
+    const withSentences = queryWordRecords(records, { search: '', period: 'all', state: 'all', sort: 'recent', direction: 'desc', content: 'sentences', referenceWords: new Set(['支配']) });
     expect(withAudio.map((item) => item.word)).toEqual(['学习']);
     expect(withTutor.map((item) => item.word)).toEqual(['工作']);
-    expect(withCollocations.map((item) => item.word)).toEqual(['支配']);
+    expect(withSentences.map((item) => item.word)).toEqual(['支配']);
   });
 
   it('acepta consultas libres solo con hanzi y sin espacios', () => {

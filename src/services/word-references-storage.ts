@@ -60,6 +60,35 @@ export async function loadAllReferences(): Promise<SentenceReference[]> {
   }
 }
 
+/**
+ * Palabras que tienen al menos una oración guardada. Usa el índice multiEntry
+ * `words` para no cargar los registros completos.
+ */
+export async function loadReferencedWords(): Promise<Set<string>> {
+  if (typeof indexedDB === 'undefined') return new Set();
+  const database = await openMoReaderDatabase();
+  try {
+    const store = database.transaction(DATABASE_STORES.wordReferences, 'readonly').objectStore(DATABASE_STORES.wordReferences);
+    const words = new Set<string>();
+    await new Promise<void>((resolve, reject) => {
+      const cursor = store.index('words').openKeyCursor();
+      cursor.onsuccess = () => {
+        const entry = cursor.result;
+        if (!entry) {
+          resolve();
+          return;
+        }
+        if (typeof entry.key === 'string' && entry.key.trim()) words.add(entry.key);
+        entry.continue();
+      };
+      cursor.onerror = () => reject(cursor.error ?? new Error('No se pudieron recuperar las palabras con oraciones.'));
+    });
+    return words;
+  } finally {
+    database.close();
+  }
+}
+
 export async function loadReference(id: string): Promise<SentenceReference | null> {
   const target = id.trim();
   if (!target || typeof indexedDB === 'undefined') return null;

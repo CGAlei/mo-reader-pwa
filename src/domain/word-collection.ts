@@ -5,7 +5,7 @@ export type WordStateFilter = 'all' | 'review' | 'favorite' | 'archived' | 'igno
 export type WordSort = 'recent' | 'interest' | 'added';
 export type WordSyllableFilter = 'all' | 'mono' | 'bi' | 'triPlus';
 export type WordTypeFilter = 'all' | 'noun' | 'audio';
-export type WordContentFilter = 'all' | 'audio' | 'collocations' | 'tutor';
+export type WordContentFilter = 'all' | 'audio' | 'sentences' | 'tutor';
 export type SortDirection = 'asc' | 'desc';
 
 const UMLAUTS = /[üǖǘǚǜ]/g;
@@ -69,7 +69,7 @@ export interface WordCollectionQuery {
   syllables?: WordSyllableFilter;
   wordType?: WordTypeFilter;
   content?: WordContentFilter;
-  collocationWords?: ReadonlySet<string>;
+  referenceWords?: ReadonlySet<string>;
   tutorWords?: ReadonlySet<string>;
   reviewWords?: ReadonlySet<string>;
 }
@@ -88,7 +88,7 @@ export function queryWordRecords(records: readonly WordRecord[], query: WordColl
     if (query.wordType === 'noun' && !record.partOfSpeech.includes('noun')) return false;
     if (query.wordType === 'audio' && !record.hasAudio) return false;
     if (query.content === 'audio' && !record.hasAudio) return false;
-    if (query.content === 'collocations' && !query.collocationWords?.has(record.word)) return false;
+    if (query.content === 'sentences' && !query.referenceWords?.has(record.word)) return false;
     if (query.content === 'tutor' && !query.tutorWords?.has(record.word)) return false;
     if (query.syllables && query.syllables !== 'all') {
       const syllables = pinyinSyllableCount(record);

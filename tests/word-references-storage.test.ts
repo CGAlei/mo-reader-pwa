@@ -11,6 +11,7 @@ import {
 } from '../src/services/session-sentence-index';
 import {
   deleteReferencesForWord,
+  loadReferencedWords,
   loadReferencesForWord,
   mergeReferences,
   saveReferences,
@@ -74,6 +75,18 @@ describe('almacenamiento del banco de oraciones', () => {
     expect(loaded).toHaveLength(2);
     expect(loaded.map((item) => item.text)).toEqual(['句子一。', '句子二。']);
     expect(await loadReferencesForWord('palabra-inexistente')).toEqual([]);
+  });
+
+  it('devuelve las palabras que tienen al menos una oración guardada', async () => {
+    const first = makeReference('palabra-oracion-a', '句子 A。', '句子 A.', 'sesion-oracion-a');
+    const second = makeReference('palabra-oracion-b', '句子 B。', '句子 B.', 'sesion-oracion-b');
+    const third = makeReference('palabra-oracion-a', '句子 C。', '句子 C.', 'sesion-oracion-c');
+    await saveReferences([first, second, third]);
+
+    const words = await loadReferencedWords();
+    expect(words.has('palabra-oracion-a')).toBe(true);
+    expect(words.has('palabra-oracion-b')).toBe(true);
+    expect(words.has('palabra-sin-oracion')).toBe(false);
   });
 
   it('fusiona una oración existente y añade palabras y fuentes', async () => {
