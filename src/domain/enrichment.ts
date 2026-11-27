@@ -73,6 +73,8 @@ export interface WordInsight {
     memorize: boolean;
     preferredAlternativeZh: string | null;
   };
+  /** Formas de decirlo, ya limpias. Opcional: las fichas antiguas no lo tienen. */
+  alternativesZh?: string[];
   linguistics?: WordLinguistics;
   generation: {
     provider: 'openrouter';

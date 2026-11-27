@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ParsedSession, ReaderSession } from '../src/domain/models';
 import { searchSessionsForWord, type ReferenceSearchProgress } from '../src/services/session-reference-search';
-import { loadSessionSentenceIndex, sessionSearchSignature } from '../src/services/session-sentence-index';
+import { clearSessionSentenceIndexes, loadSessionSentenceIndex, sessionSearchSignature } from '../src/services/session-sentence-index';
 import { loadReferencesForWord } from '../src/services/word-references-storage';
 
 beforeAll(() => {
@@ -222,5 +222,38 @@ describe('búsqueda de oraciones en las sesiones cargadas', () => {
     expect(result.references).toHaveLength(1);
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0].sessionId).toBe('busqueda-8a');
+  });
+});
+
+describe('caché de oraciones y archivos', () => {
+  it('no vuelve a leer el archivo cuando el índice ya está en caché', async () => {
+    const word = '测试缓存命中';
+    const name = 'Sesión caché sin lectura';
+    const transcriptFile = new File([JSON.stringify(transcriptWithWord(word))], `${name}.json`, { type: 'application/json', lastModified: 2 });
+    const getFile = vi.fn(async () => transcriptFile);
+    const session: ReaderSession = {
+      id: 'busqueda-cache-sin-lectura',
+      category: 'Pruebas',
+      name,
+      folderPath: `Pruebas/Importado/${name}`,
+      audio: { path: `Pruebas/Importado/${name}/${name}.mp3`, file: new File([new Uint8Array([1])], `${name}.mp3`, { type: 'audio/mpeg', lastModified: 1 }) },
+      transcript: { path: `Pruebas/Importado/${name}/${name}.json`, handle: { getFile } },
+    };
+
+    await searchSessionsForWord({ word, sessions: [session], libraryId: 'biblioteca-test' });
+    expect(getFile).toHaveBeenCalledTimes(1);
+
+    await searchSessionsForWord({ word, sessions: [session], libraryId: 'biblioteca-test' });
+    expect(getFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('invalida todos los índices cuando se relee la biblioteca', async () => {
+    const word = '测试invalidar';
+    const session = makeSession('busqueda-invalidar', 'Sesión invalidar', transcriptWithWord(word));
+    await searchSessionsForWord({ word, sessions: [session], libraryId: 'biblioteca-test' });
+    expect(await loadSessionSentenceIndex('busqueda-invalidar')).not.toBeNull();
+
+    await clearSessionSentenceIndexes();
+    expect(await loadSessionSentenceIndex('busqueda-invalidar')).toBeNull();
   });
 });

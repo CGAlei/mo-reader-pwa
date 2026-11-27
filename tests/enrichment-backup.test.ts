@@ -22,6 +22,12 @@ describe('backup de contenido enriquecido', () => {
     expect(parsed.insights[0].word).toBe('进行');
   });
 
+  it('conserva alternativesZh de la ficha para el mapa mental', () => {
+    const withAlternatives = { ...insight, alternativesZh: ['继续', '开展'] };
+    const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 1, exportedAt: '2026-09-01T00:00:00.000Z', insights: [withAlternatives], events: [], audio: [] });
+    expect(parsed.insights[0].alternativesZh).toEqual(['继续', '开展']);
+  });
+
   it('normaliza un backup anterior sin exigir los nuevos registros', () => {
     const parsed = parseBackupManifest({ app: 'mo-reader-pwa', version: 1, exportedAt: '2026-09-01T00:00:00.000Z', insights: [insight], events: [], audio: [] });
     expect(parsed.version).toBe(16);

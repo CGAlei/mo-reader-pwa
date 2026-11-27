@@ -99,3 +99,20 @@ export async function deleteSessionSentenceIndex(sessionId: string): Promise<voi
     database.close();
   }
 }
+
+/**
+ * Vacía todos los índices de oraciones. Se usa al releer la biblioteca: los
+ * archivos pueden haber cambiado y el índice es una caché descartable.
+ */
+export async function clearSessionSentenceIndexes(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const database = await openMoReaderDatabase();
+  try {
+    await requestResult(
+      database.transaction(DATABASE_STORES.sessionSentenceIndex, 'readwrite').objectStore(DATABASE_STORES.sessionSentenceIndex).clear(),
+      'No se pudieron borrar los índices de oraciones.',
+    );
+  } finally {
+    database.close();
+  }
+}

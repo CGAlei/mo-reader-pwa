@@ -71,6 +71,11 @@ canonical_files:
 | Archivo | Responsabilidad |
 |---|---|
 | `src/services/backup-archive.ts` | ZIP en streaming, sinks OPFS/Blob, lectura/importación de audios. |
+| `src/services/async.ts` | `withTimeout` para que ninguna API del navegador bloquee la app. |
+| `src/services/library-catalog.ts` | Catálogo recordado de sesiones y rutas (sin handles) para abrir la biblioteca sin recorrerla. |
+| `src/services/library-navigation.ts` | Memoria local de la última carpeta y las ramas expandidas del árbol. |
+| `src/domain/library-tree.ts` | Árbol de carpetas, breadcrumbs y búsqueda recursiva por nombre. |
+| `src/services/filesystem.ts` | Recorrido tolerante de carpetas, handles directos y timeouts de File System Access. |
 | `src/services/enrichment-backup.ts` | `createEnrichmentBackup`, `restoreEnrichmentBackup`, `verifyEnrichmentBackup`, manifiesto y fusión. |
 | `src/services/backup-status.ts` | `lastBackupAt` y contador de cambios sin respaldar. |
 | `src/domain/sentence-units.ts` | Reconstruye oraciones desde timestamps, normaliza, cuenta apariciones y calcula límites de audio. |

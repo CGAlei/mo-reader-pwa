@@ -23,7 +23,9 @@ import { CONTEXTUAL_AUDIO_VERSION, contextualAudioIsUsable, contextualAudioSigna
 import { parseDictionaryText } from '../domain/dictionary-parser';
 import { lexicalEntryToDictionary } from '../domain/lexicon';
 import { buildHudTimeline, findHudEntry, firstMeanings, type HudTimelineEntry } from '../domain/hud';
+import { hasLexicalEntry as hasLexicalEntryValue } from '../domain/dictionary-entry';
 import { scanLibraryFiles } from '../domain/library-scanner';
+import { buildLibraryTree, collectLibraryFolderPaths, findLibraryFolder, inferLibraryRootName, libraryBreadcrumbs, nearestExistingFolderPath, searchLibraryTree, type LibraryTreeFolder } from '../domain/library-tree';
 import { DERIVED_COLLECTION, generatedSessionDirectory, getSessionLibraryLocation, IMPORTED_COLLECTION, INBOX_TOPIC, rootContainsTopicLibraries, sessionMatchesDestination, unclassifiedImportDirectory } from '../domain/library-organization';
 import { buildTimedSubtitleSegments, mergeTranslations, parseSessionJson } from '../domain/session-parser';
 import { DEFAULT_SUBTITLE_COLOR, normalizeSubtitleColor } from '../domain/subtitle-colors';
@@ -38,8 +40,11 @@ import type { SrsCardRecord, SrsRating, SrsSettings } from '../domain/srs';
 import { buildSessionListeningQueue } from '../domain/listening';
 import { looksCharacterSegmented, segmentChineseWordTimingsWithJieba } from '../domain/chinese-segmentation';
 import { loadAiSecrets, loadAiSettings, saveAiSecrets, saveAiSettings } from '../services/ai-settings';
-import { loadCachedLibraryPaths, loadDirectoryHandle, saveDirectoryHandle, saveLibraryPaths } from '../services/directory-persistence';
-import { collectDirectoryFileHandles, ensureDirectoryPermission, filesFromInput, libraryFilesFromHandleReferences, libraryFilesFromPaths, materializeLibraryFile, pickDirectoryHandle, supportsDirectoryPicker, writeGeneratedSession, writeSessionTranslation, type FileSystemDirectoryHandleLike, type LibraryFileHandleReference } from '../services/filesystem';
+import { clearLibraryPointers, loadDirectoryHandle, saveDirectoryHandle, saveLibraryPaths } from '../services/directory-persistence';
+import { collectDirectoryFileHandles, directoryPermissionStatus, ensureDirectoryPermission, filesFromInput, libraryFilesFromHandleReferences, libraryFilesFromPaths, materializeLibraryFile, normalizeLibraryPath, pickDirectoryHandle, requestDirectoryPermission, supportsDirectoryPicker, walkDirectoryReport, writeGeneratedSession, writeSessionTranslation, writeTranslationToSessionFolder, type FileSystemDirectoryHandleLike, type LibraryFileHandleReference } from '../services/filesystem';
+import { withTimeout } from '../services/async';
+import { clearLibraryCatalog, loadLibraryCatalog, loadLibraryCatalogSync, saveLibraryCatalog, type LibraryCatalog } from '../services/library-catalog';
+import { clearLibraryNavigation, loadLibraryNavigation, saveLibraryNavigation } from '../services/library-navigation';
 import { configureMediaSession, updateMediaPosition } from '../services/media-session';
 import { getLastSessionId, getProgress, loadPreferences, saveLastSessionId, savePreferences, saveProgress } from '../services/persistence';
 import { getBackupStatus, type BackupStatus } from '../services/backup-status';
@@ -61,11 +66,13 @@ import { loadStoredBackupDictionary } from '../services/dictionary-backup';
 import { clearGeneratedSessionDraft, loadGeneratedSessionDraft, saveAndVerifyGeneratedSessionDraft, saveGeneratedSessionDraft } from '../services/generated-session-drafts';
 import { clearSessionTranslationJob, getSessionTranslationJobProgress, translateSessionSegments, type SessionTranslationResult } from '../services/session-translation';
 import { deleteSessionTranslation, loadSessionTranslation, saveSessionTranslation } from '../services/session-translations-storage';
-import { createSessionSentenceIndex, saveSessionSentenceIndex, sessionSearchSignature } from '../services/session-sentence-index';
+import { createSessionSentenceIndex, saveSessionSentenceIndex, sessionSearchSignature, clearSessionSentenceIndexes } from '../services/session-sentence-index';
 import { sortReferencesForWord } from '../domain/reference-display';
 import { referenceSearchWarning } from '../domain/reference-policy';
 import { PLAYBACK_SPEEDS, normalizePlaybackSpeed } from '../domain/playback';
 import { mergeReferenceLists, type SentenceReference } from '../domain/word-references';
+import { pushWordModalStack, popWordModalStack } from '../domain/word-modal-stack';
+import { findCharacterMatches } from '../domain/character-relations';
 import { deleteReferencesForWord, loadReferencedWords, loadReferencesForWord } from '../services/word-references-storage';
 import { searchSessionsForWord } from '../services/session-reference-search';
 import { deleteOrphanedReferenceAudio, loadReferenceAudio } from '../services/reference-audio-storage';
@@ -90,10 +97,16 @@ const READER_FONTS = [
 
 async function readJson(file: File, kind: string): Promise<unknown> {
   try {
-    return JSON.parse(await file.text()) as unknown;
+    return JSON.parse(await withTimeout(file.text(), 20_000, `La lectura de ${kind} no respondió.`)) as unknown;
   } catch (reason) {
     throw new Error(`No se pudo leer ${kind} "${file.name}".`, { cause: reason });
   }
+}
+
+function isPermissionError(reason: unknown): boolean {
+  if (reason instanceof DOMException && (reason.name === 'SecurityError' || reason.name === 'NotAllowedError')) return true;
+  const message = reason instanceof Error ? reason.message : '';
+  return /not followed by the user agent|user activation|not allowed|permission/i.test(message);
 }
 
 function playSafely(audio: HTMLAudioElement | null): void {
@@ -168,10 +181,39 @@ function uniqueSessionName(desired: string, topic: string, collection: typeof IM
   return candidate;
 }
 
+// Reconstruye la lista recordada sin tocar el disco. Los archivos se resuelven
+// recién al abrir una sesión, usando el handle conectado en ese momento.
+function catalogToSessions(
+  catalog: LibraryCatalog,
+  getRoot: () => FileSystemDirectoryHandleLike | null,
+): ReaderSession[] {
+  const lazyFile = (path: string): LibraryFile => ({
+    path,
+    handle: {
+      getFile: async () => {
+        const root = getRoot();
+        if (!root) throw new Error('La biblioteca está desconectada. Reconectá la carpeta para abrirla.');
+        const entry = libraryFilesFromPaths(root, [path])[0];
+        return (await materializeLibraryFile(entry)).file;
+      },
+    },
+  });
+  return catalog.sessions.map((session) => ({
+    id: session.id,
+    category: session.category,
+    name: session.name,
+    folderPath: session.folderPath,
+    audio: lazyFile(session.audioPath),
+    transcript: lazyFile(session.transcriptPath),
+    ...(session.translationPath ? { translation: lazyFile(session.translationPath) } : {}),
+  }));
+}
+
 export function App() {
   const initialPreferences = useMemo(() => loadPreferences(DEFAULT_PREFERENCES), []);
   const initialAiSettings = useMemo(() => loadAiSettings(), []);
   const initialSrsSettings = useMemo(() => loadSrsSettings(), []);
+  const initialCatalog = useMemo(() => loadLibraryCatalogSync(), []);
   const audioRef = useRef<HTMLAudioElement>(null);
   const wordRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const transcriptRef = useRef<HTMLDivElement>(null);
@@ -184,6 +226,8 @@ export function App() {
   const pressGestureRef = useRef<{ pointerId: number; index: number; startX: number; startY: number; timer: number } | null>(null);
   const suppressedClickRef = useRef<{ index: number; until: number } | null>(null);
   const wordModalHistoryRef = useRef(false);
+  const wordModalClosingRef = useRef(false);
+  const wordModalStackRef = useRef<string[]>([]);
   const collectionHistoryRef = useRef(false);
   const reviewHistoryRef = useRef(false);
   const wordModalWordRef = useRef<string | null>(null);
@@ -226,14 +270,35 @@ export function App() {
   const sessionLoadRequestRef = useRef(0);
   const fallbackDirectoryInput = useRef<HTMLInputElement>(null);
   const storedDirectoryRef = useRef<Awaited<ReturnType<typeof loadDirectoryHandle>>>(null);
-  const libraryIdRef = useRef('files:default');
-  const [sessions, setSessions] = useState<ReaderSession[]>([]);
+  const directoryHandlesRef = useRef(new Map<string, FileSystemDirectoryHandleLike>());
+  const libraryIdRef = useRef(initialCatalog?.libraryId ?? 'files:default');
+  const initialCatalogSessions = useMemo(() => (
+    initialCatalog ? catalogToSessions(initialCatalog, () => storedDirectoryRef.current) : []
+  ), [initialCatalog]);
+  const initialTree = useMemo(() => (
+    initialCatalog ? buildLibraryTree(initialCatalogSessions, initialCatalog.libraryName) : null
+  ), [initialCatalog, initialCatalogSessions]);
+  const initialNavigation = useMemo(() => (
+    initialCatalog ? loadLibraryNavigation(initialCatalog.libraryId) : null
+  ), [initialCatalog]);
+  const initialFolderPaths = useMemo(() => (
+    new Set(initialTree ? collectLibraryFolderPaths(initialTree) : [])
+  ), [initialTree]);
+  const [sessions, setSessions] = useState<ReaderSession[]>(initialCatalogSessions);
   const [restoredDictionary, setRestoredDictionary] = useState<DictionaryIndex>(new Map());
   const [dictionary, setDictionary] = useState<DictionaryIndex>(new Map());
   const [activeSession, setActiveSession] = useState<ReaderSession | null>(null);
   const activeSessionRef = useRef<ReaderSession | null>(null);
   const [parsed, setParsed] = useState<ParsedSession | null>(null);
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
+  const [libraryRootName, setLibraryRootName] = useState(initialCatalog?.libraryName ?? '');
+  const [treeCurrentPath, setTreeCurrentPath] = useState(() => {
+    const saved = initialNavigation?.currentPath ?? '';
+    if (!initialTree) return '';
+    return findLibraryFolder(initialTree, saved) ? saved : nearestExistingFolderPath(initialTree, saved);
+  });
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => (
+    new Set((initialNavigation?.expanded ?? []).filter((path) => initialFolderPaths.has(path)))
+  ));
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [sessionExportOpen, setSessionExportOpen] = useState(false);
   const [reusePackageSource, setReusePackageSource] = useState<'session' | 'collection' | null>(null);
@@ -256,6 +321,9 @@ export function App() {
   });
   const [translationResumeProgress, setTranslationResumeProgress] = useState<{ completed: number; total: number } | null>(null);
   const [needsLibraryPermission, setNeedsLibraryPermission] = useState(false);
+  const [libraryProgress, setLibraryProgress] = useState<{ directories: number; files: number; path: string } | null>(null);
+  const [libraryNotice, setLibraryNotice] = useState('');
+  const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -284,6 +352,7 @@ export function App() {
   const [hudFading, setHudFading] = useState(false);
   const [renderedWordCount, setRenderedWordCount] = useState(0);
   const [wordModalEntry, setWordModalEntry] = useState<DictionaryEntry | null>(null);
+  const [wordModalTrail, setWordModalTrail] = useState<string[]>([]);
   const [wordModalInsight, setWordModalInsight] = useState<WordInsight | null>(null);
   const [lexicalStatus, setLexicalStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [lexicalError, setLexicalError] = useState('');
@@ -356,6 +425,15 @@ export function App() {
     }
     return merged;
   }, [dictionary, restoredDictionary, wordRecords]);
+  const wordModalCharacterMatches = useMemo(() => {
+    if (!wordModalEntry) return [];
+    return findCharacterMatches({
+      word: wordModalEntry.hanzi,
+      words: [...effectiveDictionary.keys(), ...savedWords],
+      savedWords,
+      limit: 8,
+    });
+  }, [effectiveDictionary, savedWords, wordModalEntry?.hanzi]);
 
   const activeSegment = activeSegmentIndex >= 0 ? parsed?.segments[activeSegmentIndex] : undefined;
   const hasUsableTranslation = Boolean(parsed?.segments.some((segment) => segment.translation?.trim()));
@@ -399,20 +477,15 @@ export function App() {
     synchronizeKaraoke(audioRef.current?.currentTime ?? currentTime);
   }, [currentTime, hudTimeline, parsed, synchronizeKaraoke]);
 
-  const groupedSessions = useMemo(() => {
-    const groups = new Map<string, Map<string, ReaderSession[]>>();
-    const normalizedQuery = query.trim().toLocaleLowerCase();
-    for (const session of sessions) {
-      const location = getSessionLibraryLocation(session);
-      if (normalizedQuery && !`${location.topic} ${location.collection} ${session.name}`.toLocaleLowerCase().includes(normalizedQuery)) continue;
-      const topic = groups.get(location.topic) ?? new Map<string, ReaderSession[]>();
-      const collection = topic.get(location.collection) ?? [];
-      collection.push(session);
-      topic.set(location.collection, collection);
-      groups.set(location.topic, topic);
-    }
-    return [...groups.entries()];
-  }, [query, sessions]);
+  const libraryTree = useMemo(() => buildLibraryTree(sessions, libraryRootName), [libraryRootName, sessions]);
+  const currentFolder = useMemo(() => findLibraryFolder(libraryTree, treeCurrentPath) ?? libraryTree, [libraryTree, treeCurrentPath]);
+  const breadcrumbs = useMemo(() => libraryBreadcrumbs(libraryTree, currentFolder.path), [currentFolder.path, libraryTree]);
+  const searchResults = useMemo(() => (
+    query.trim() ? searchLibraryTree(libraryTree, query) : null
+  ), [libraryTree, query]);
+  const pendingSession = useMemo(() => (
+    pendingSessionId ? sessions.find((session) => session.id === pendingSessionId) ?? null : null
+  ), [pendingSessionId, sessions]);
 
   const recentSessions = useMemo(() => {
     return getRecentSessions(libraryIdRef.current, sessions);
@@ -751,14 +824,27 @@ export function App() {
     setPlayingReferenceId(null);
   }, []);
 
-  const closeWordModal = useCallback(() => {
+  const resetWordModal = useCallback(() => {
     referencesSearchAbortRef.current?.abort();
     referencesSearchAbortRef.current = null;
     referencesWordRef.current = null;
     stopReferencePlayback();
-    if (wordModalHistoryRef.current) window.history.back();
-    else setWordModalEntry(null);
+    wordModalHistoryRef.current = false;
+    wordModalClosingRef.current = false;
+    wordModalWordRef.current = null;
+    wordModalStackRef.current = [];
+    setWordModalTrail([]);
+    setWordModalEntry(null);
   }, [stopReferencePlayback]);
+
+  const closeWordModal = useCallback(() => {
+    if (wordModalHistoryRef.current) {
+      wordModalClosingRef.current = true;
+      window.history.back();
+    } else {
+      resetWordModal();
+    }
+  }, [resetWordModal]);
 
   const stopTutorAudio = useCallback(() => {
     tutorAudioRef.current?.pause();
@@ -902,6 +988,58 @@ export function App() {
       console.warn('[Mo Reader] No se pudieron cargar las explicaciones del tutor.', reason);
     }
   }, [resetTutorState, wordRecords]);
+
+  const setWordModalStack = useCallback((next: readonly string[]) => {
+    wordModalStackRef.current = [...next];
+    setWordModalTrail([...next]);
+  }, []);
+
+  const resolveWordEntry = useCallback((word: string): DictionaryEntry => {
+    const clean = word.trim();
+    return effectiveDictionary.get(clean) ?? { hanzi: clean, pinyin: '', meaning: '', hoverCount: 0, lexicalStatus: 'provisional' as const };
+  }, [effectiveDictionary]);
+
+  const presentWordModal = useCallback((
+    entry: DictionaryEntry,
+    mode: 'replace' | 'push' | 'none',
+    context = '',
+  ) => {
+    stopInsightAudio();
+    wordModalWordRef.current = entry.hanzi;
+    wordModalContextRef.current = context;
+    if (mode === 'replace') setWordModalStack([entry.hanzi]);
+    else if (mode === 'push') setWordModalStack(pushWordModalStack(wordModalStackRef.current, entry.hanzi));
+    setWordModalEntry(entry);
+    setWordModalInsight(null);
+    setLexicalStatus('idle');
+    setLexicalError('');
+    setInsightStatus('idle');
+    setInsightError('');
+    setInsightAudioError('');
+    void loadReferencesFor(entry.hanzi);
+    void loadTutorFor(entry.hanzi);
+    void loadWordInsight(entry.hanzi).then((insight) => {
+      if (wordModalWordRef.current !== entry.hanzi) return;
+      setWordModalInsight(insight);
+      if (insight?.pinyin.trim() && !entry.pinyin.trim()) {
+        setWordModalEntry((current) => current && current.hanzi === entry.hanzi && !current.pinyin.trim() ? { ...current, pinyin: insight.pinyin } : current);
+      }
+    }).catch(() => undefined);
+  }, [loadReferencesFor, loadTutorFor, setWordModalStack, stopInsightAudio]);
+
+  const openRelatedWordModal = useCallback((word: string) => {
+    const target = word.trim();
+    if (!target || target === wordModalWordRef.current) return;
+    presentWordModal(resolveWordEntry(target), 'push');
+  }, [presentWordModal, resolveWordEntry]);
+
+  const goToWordModalTrail = useCallback((index: number) => {
+    const stack = wordModalStackRef.current;
+    if (index < 0 || index >= stack.length - 1) return;
+    const next = stack.slice(0, index + 1);
+    setWordModalStack(next);
+    presentWordModal(resolveWordEntry(next[index]), 'none');
+  }, [presentWordModal, resolveWordEntry, setWordModalStack]);
 
   const playTutorAudio = useCallback(async (blob: Blob) => {
     stopInsightAudio();
@@ -1082,19 +1220,32 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [screen, stopInsightAudio]);
 
+  const wordModalOpen = wordModalEntry !== null;
   useEffect(() => {
-    if (!wordModalEntry) return;
-    window.history.pushState({ moReaderWordModal: true }, '');
-    wordModalHistoryRef.current = true;
+    if (!wordModalOpen) return;
+    // Una sola entrada de historial por apertura. Los saltos entre palabras se
+    // resuelven con la pila interna, no empujando el historial del navegador.
+    if (!wordModalHistoryRef.current) {
+      window.history.pushState({ moReaderWordModal: true }, '');
+      wordModalHistoryRef.current = true;
+    }
 
     const onPopState = () => {
-      referencesSearchAbortRef.current?.abort();
-      referencesSearchAbortRef.current = null;
-      referencesWordRef.current = null;
-      stopReferencePlayback();
-      wordModalHistoryRef.current = false;
-      wordModalWordRef.current = null;
-      setWordModalEntry(null);
+      if (wordModalClosingRef.current) {
+        resetWordModal();
+        return;
+      }
+      const stack = wordModalStackRef.current;
+      const { previous, stack: next } = popWordModalStack(stack);
+      if (previous) {
+        setWordModalStack(next);
+        presentWordModal(resolveWordEntry(previous), 'none');
+        // El «atrás» consumió la entrada que protegía el modal. Volvemos a
+        // colocar una para que el siguiente atrás siga siendo nuestro.
+        window.history.pushState({ moReaderWordModal: true }, '');
+        return;
+      }
+      resetWordModal();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') closeWordModal();
@@ -1105,7 +1256,7 @@ export function App() {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [closeWordModal, stopReferencePlayback, wordModalEntry]);
+  }, [closeWordModal, presentWordModal, resetWordModal, resolveWordEntry, setWordModalStack, wordModalOpen]);
 
   useEffect(() => () => {
     stopAnimation();
@@ -1132,24 +1283,120 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const safeMode = new URLSearchParams(window.location.search).get('safe') === '1';
     void (async () => {
       try {
-        const handle = await loadDirectoryHandle();
-        if (cancelled || !handle) return;
-        storedDirectoryRef.current = handle;
-        if (!await ensureDirectoryPermission(handle, false)) {
+        if (safeMode) {
+          await withTimeout(clearLibraryPointers(), 2_500).catch((reason: unknown) => {
+            console.warn('[Mo Reader] No se pudieron borrar los punteros de biblioteca en modo seguro.', reason);
+          });
+          await withTimeout(clearLibraryCatalog(), 2_500).catch((reason: unknown) => {
+            console.warn('[Mo Reader] No se pudo olvidar la biblioteca recordada en modo seguro.', reason);
+          });
+          if (cancelled) return;
+          storedDirectoryRef.current = null;
+          clearLibraryNavigation(libraryIdRef.current);
+          libraryIdRef.current = 'files:default';
+          setSessions([]);
+          setLibraryRootName('');
+          setTreeCurrentPath('');
+          setExpandedFolders(new Set());
+          setPendingSessionId(null);
           setNeedsLibraryPermission(true);
+          setLibraryNotice('Modo seguro: se ignoró la biblioteca guardada. Elegí la carpeta para volver a conectar.');
           return;
         }
-        const cachedPaths = await loadCachedLibraryPaths(handle);
-        const paths = cachedPaths?.length ? cachedPaths : (await collectDirectoryFileHandles(handle)).map((entry) => entry.path);
-        await saveLibraryPaths(handle, paths);
-        const restored = await indexPaths(handle, paths, getLibraryId(handle.name, paths.map((path) => ({ path }))));
+
+        let catalog = initialCatalog;
+        if (!catalog) {
+          catalog = await withTimeout(loadLibraryCatalog(), 1_500).catch(() => null);
+          if (cancelled) return;
+          if (catalog) {
+            const cachedSessions = catalogToSessions(catalog, () => storedDirectoryRef.current);
+            setSessions(cachedSessions);
+            libraryIdRef.current = catalog.libraryId;
+            applyLibraryNavigation(cachedSessions, catalog.libraryId, catalog.libraryName);
+          }
+        }
+
+        const catalogSessionList = catalog
+          ? catalogToSessions(catalog, () => storedDirectoryRef.current)
+          : [];
+        const lastCatalogSessionId = catalogSessionList.find((session) => session.id === getLastSessionId())?.id ?? null;
+        setPendingSessionId(lastCatalogSessionId);
+
+        let handle: Awaited<ReturnType<typeof loadDirectoryHandle>> = null;
+        try {
+          handle = await withTimeout(loadDirectoryHandle(), 2_500, 'La biblioteca guardada no respondió.');
+        } catch (reason) {
+          if (cancelled) return;
+          console.warn('[Mo Reader] No se pudo recuperar el handle guardado; se descarta.', reason);
+          await withTimeout(clearLibraryPointers(), 2_500).catch(() => undefined);
+          storedDirectoryRef.current = null;
+          setNeedsLibraryPermission(true);
+          setLibraryNotice(catalog ? '' : 'Chrome no pudo reabrir la biblioteca guardada. Elegí la carpeta de nuevo.');
+          return;
+        }
+        if (cancelled) return;
+        if (!handle) {
+          if (catalog) {
+            setNeedsLibraryPermission(true);
+            setLibraryNotice('');
+          }
+          return;
+        }
+
+        storedDirectoryRef.current = handle;
+        if (catalog && catalog.libraryName !== handle.name) {
+          // El handle guardado apunta a otra biblioteca: no mezclar la lista
+          // recordada con la carpeta actual.
+          catalog = null;
+          setSessions([]);
+          setLibraryRootName(handle.name);
+          setTreeCurrentPath('');
+          setExpandedFolders(new Set());
+          setPendingSessionId(null);
+        }
+
+        const permission = await directoryPermissionStatus(handle, 2_000);
+        if (cancelled) return;
+        if (permission === 'prompt') {
+          setNeedsLibraryPermission(true);
+          setLibraryNotice('');
+          return;
+        }
+        if (permission === 'denied' || permission === 'timeout') {
+          storedDirectoryRef.current = null;
+          await withTimeout(clearLibraryPointers(), 2_500).catch(() => undefined);
+          if (cancelled) return;
+          setNeedsLibraryPermission(true);
+          setLibraryNotice(catalog ? '' : 'El acceso guardado a la biblioteca ya no es válido. Elegí la carpeta de nuevo.');
+          return;
+        }
+
+        if (catalog) {
+          // Caché: no se recorre nada al abrir. El recorrido completo queda
+          // reservado a “Releer carpeta actual” o a elegir otra biblioteca.
+          setLibraryNotice('Lista recordada. Usá “Releer carpeta actual” para buscar sesiones nuevas.');
+          const cachedSessions = catalogToSessions(catalog, () => storedDirectoryRef.current);
+          applyLibraryNavigation(cachedSessions, catalog.libraryId, catalog.libraryName);
+          const lastSession = cachedSessions.find((session) => session.id === getLastSessionId());
+          setPendingSessionId(null);
+          if (lastSession) await loadSession(lastSession, false);
+          return;
+        }
+
+        const restored = await loadLibraryFromHandle(handle, { persist: false });
         if (cancelled) return;
         const lastSession = restored.find((session) => session.id === getLastSessionId());
         if (lastSession) await loadSession(lastSession, false);
       } catch (reason) {
         if (!cancelled) setError(reason instanceof Error ? reason.message : 'No se pudo restaurar la biblioteca.');
+      } finally {
+        if (!cancelled) {
+          setLoading('');
+          setLibraryProgress(null);
+        }
       }
     })();
     return () => { cancelled = true; };
@@ -1178,12 +1425,21 @@ export function App() {
       const result = scanLibraryFiles(files);
       setSessions(result.sessions);
       result.issues.forEach((issue) => console.warn('[Mo Reader] Problema de biblioteca:', issue.message, issue.folderPath));
-      setExpandedCategories(new Set(result.sessions.slice(0, 1).map((session) => getSessionLibraryLocation(session).topic)));
+      const seenSessionIds = new Set<string>();
+      const duplicateSessionIds = new Set<string>();
+      for (const session of result.sessions) {
+        if (seenSessionIds.has(session.id)) duplicateSessionIds.add(session.id);
+        seenSessionIds.add(session.id);
+      }
+      if (duplicateSessionIds.size) {
+        console.warn('[Mo Reader] Sesiones duplicadas:', [...duplicateSessionIds]);
+        setLibraryNotice(`Hay ${duplicateSessionIds.size} sesión(es) con la misma ruta y nombre. Cambiá uno de los nombres para que el progreso no se mezcle.`);
+      }
       const mergedDictionary: DictionaryIndex = new Map();
       for (const dictionaryFile of result.dictionaries) {
         try {
           const materialized = await materializeLibraryFile(dictionaryFile);
-          const text = await materialized.file.text();
+          const text = await withTimeout(materialized.file.text(), 20_000, `La lectura de ${dictionaryFile.path} no respondió.`);
           const parsedDictionary = parseDictionaryText(text);
           for (const [word, entry] of parsedDictionary) mergedDictionary.set(word, entry);
         } catch {
@@ -1202,40 +1458,239 @@ export function App() {
     }
   }
 
-  function indexFiles(files: ReturnType<typeof filesFromInput>, selectedLibraryId?: string): Promise<ReaderSession[]> {
-    return indexLibraryEntries(files, selectedLibraryId);
+  async function indexFiles(files: ReturnType<typeof filesFromInput>, selectedLibraryId?: string): Promise<ReaderSession[]> {
+    const restored = await indexLibraryEntries(files, selectedLibraryId);
+    applyLibraryNavigation(restored, libraryIdRef.current);
+    return restored;
   }
 
-  function indexPaths(handle: FileSystemDirectoryHandleLike, paths: readonly string[], selectedLibraryId?: string): Promise<ReaderSession[]> {
-    return indexLibraryEntries(libraryFilesFromPaths(handle, paths), selectedLibraryId);
+  async function indexReferences(references: readonly LibraryFileHandleReference[], selectedLibraryId?: string): Promise<ReaderSession[]> {
+    const restored = await indexLibraryEntries(libraryFilesFromHandleReferences(references), selectedLibraryId);
+    applyLibraryNavigation(restored, libraryIdRef.current);
+    return restored;
   }
 
-  async function persistLibraryReferences(handle: Parameters<typeof saveDirectoryHandle>[0], references: LibraryFileHandleReference[]): Promise<void> {
-    await saveLibraryPaths(handle, references.map((entry) => entry.path));
+  function persistLibraryNavigation(currentPath: string, expanded: Set<string>): void {
+    saveLibraryNavigation(libraryIdRef.current, { currentPath, expanded: [...expanded] });
   }
 
-  async function chooseDirectory() {
+  function applyLibraryNavigation(
+    nextSessions: readonly ReaderSession[],
+    libraryId: string,
+    fallbackRootName = '',
+  ): void {
+    const rootName = inferLibraryRootName(nextSessions) || fallbackRootName;
+    setLibraryRootName(rootName);
+    const tree = buildLibraryTree(nextSessions, rootName);
+    const folderPaths = new Set(collectLibraryFolderPaths(tree));
+    const saved = loadLibraryNavigation(libraryId);
+    const savedPath = saved?.currentPath ?? '';
+    const currentPath = folderPaths.has(savedPath) ? savedPath : nearestExistingFolderPath(tree, savedPath);
+    const expanded = new Set((saved?.expanded ?? []).filter((path) => folderPaths.has(path)));
+    for (const crumb of libraryBreadcrumbs(tree, currentPath)) expanded.add(crumb.path);
+    setTreeCurrentPath(currentPath);
+    setExpandedFolders(expanded);
+  }
+
+  function enterLibraryFolder(path: string): void {
+    const nextExpanded = new Set(expandedFolders);
+    for (const crumb of libraryBreadcrumbs(libraryTree, path)) nextExpanded.add(crumb.path);
+    nextExpanded.add(path);
+    setQuery('');
+    setTreeCurrentPath(path);
+    setExpandedFolders(nextExpanded);
+    persistLibraryNavigation(path, nextExpanded);
+  }
+
+  function toggleLibraryFolder(path: string): void {
+    const nextExpanded = new Set(expandedFolders);
+    if (nextExpanded.has(path)) nextExpanded.delete(path);
+    else nextExpanded.add(path);
+    setExpandedFolders(nextExpanded);
+    persistLibraryNavigation(treeCurrentPath, nextExpanded);
+  }
+
+  function goBackLibraryFolder(): void {
+    const parent = currentFolder.path.includes('/')
+      ? currentFolder.path.slice(0, currentFolder.path.lastIndexOf('/'))
+      : '';
+    setTreeCurrentPath(parent);
+    persistLibraryNavigation(parent, expandedFolders);
+  }
+
+  function goToLibraryCrumb(path: string): void {
+    setTreeCurrentPath(path);
+    persistLibraryNavigation(path, expandedFolders);
+  }
+
+  function rememberLibraryCatalog(
+    handle: FileSystemDirectoryHandleLike,
+    restored: readonly ReaderSession[],
+    references: readonly LibraryFileHandleReference[],
+  ): void {
+    void withTimeout(saveLibraryCatalog({
+      libraryName: handle.name,
+      libraryId: libraryIdRef.current,
+      sessions: restored,
+      paths: references.map((entry) => entry.path),
+    }), 2_500).catch((reason: unknown) => {
+      console.warn('[Mo Reader] No se pudo recordar la lista de la biblioteca.', reason);
+    });
+  }
+
+  async function resolveSessionFolderHandle(
+    root: FileSystemDirectoryHandleLike,
+    folderPath: string,
+  ): Promise<FileSystemDirectoryHandleLike | null> {
+    const normalized = normalizeLibraryPath(folderPath);
+    const existing = directoryHandlesRef.current.get(normalized);
+    if (existing) return existing;
+    try {
+      const walk = await walkDirectoryReport(root);
+      directoryHandlesRef.current = new Map(
+        walk.directories.map((entry) => [normalizeLibraryPath(entry.path), entry.handle]),
+      );
+      return directoryHandlesRef.current.get(normalized) ?? null;
+    } catch (reason) {
+      console.warn('[Mo Reader] No se pudo preparar el handle de la carpeta de la sesión.', reason);
+      return null;
+    }
+  }
+
+  async function walkLibrary(handle: FileSystemDirectoryHandleLike) {
+    setLibraryProgress({ directories: 0, files: 0, path: handle.name });
+    let lastUpdate = 0;
+    return walkDirectoryReport(handle, {
+      stepTimeoutMs: 4_000,
+      onProgress: (progress) => {
+        const now = performance.now();
+        if (now - lastUpdate < 120 && progress.files > 0) return;
+        lastUpdate = now;
+        setLibraryProgress(progress);
+      },
+      onIssue: (issue) => console.warn('[Mo Reader] Carpeta omitida:', issue.path, issue.message),
+    });
+  }
+
+  async function loadLibraryFromHandle(
+    handle: FileSystemDirectoryHandleLike,
+    options: { persist?: boolean } = {},
+  ): Promise<ReaderSession[]> {
+    const startedAt = performance.now();
+    setLoading('Recorriendo la carpeta…');
+    setError('');
+    setLibraryNotice('');
+    const report = await walkLibrary(handle);
+    setLibraryProgress(null);
+    if (report.rootFailed) {
+      directoryHandlesRef.current.clear();
+    } else {
+      directoryHandlesRef.current = new Map(
+        report.directories.map((entry) => [normalizeLibraryPath(entry.path), entry.handle]),
+      );
+    }
+
+    if (report.rootFailed) {
+      // El handle raíz no respondió. Se descarta solo el puntero de biblioteca
+      // para que el próximo intento use una carpeta recién elegida.
+      storedDirectoryRef.current = null;
+      setNeedsLibraryPermission(true);
+      await withTimeout(clearLibraryPointers(), 2_500).catch(() => undefined);
+      throw new Error('Chrome no pudo leer la carpeta. Puede ser un permiso dañado por una actualización del navegador. Pulsá “Reiniciar conexión” y elegí la carpeta de nuevo.');
+    }
+
+    // La biblioteca se releyó: los archivos pueden haber cambiado. El índice
+    // de oraciones es una caché descartable; se invalida antes de reindexar.
+    await withTimeout(clearSessionSentenceIndexes(), 2_500).catch((reason: unknown) => {
+      console.warn('[Mo Reader] No se pudieron invalidar los índices de oraciones.', reason);
+    });
+
+    const restored = await indexReferences(report.entries, getLibraryId(handle.name, report.entries));
+    rememberLibraryCatalog(handle, restored, report.entries);
+    if (report.issues.length) {
+      const skipped = report.issues.length === 1 ? 'una carpeta' : `${report.issues.length} carpetas`;
+      setLibraryNotice(`Se omitieron ${skipped} que no respondieron; el resto de la biblioteca se cargó igual.`);
+    }
+
+    if (options.persist !== false) {
+      const [handleResult, pathsResult] = await Promise.allSettled([
+        withTimeout(saveDirectoryHandle(handle), 2_500),
+        withTimeout(saveLibraryPaths(handle, report.entries.map((entry) => entry.path)), 2_500),
+      ]);
+      if (handleResult.status === 'rejected' || pathsResult.status === 'rejected') {
+        console.warn('[Mo Reader] La biblioteca funciona, pero no se pudo recordar la carpeta.', handleResult, pathsResult);
+        setLibraryNotice('La biblioteca funciona, pero este equipo no podrá recordar la carpeta al reabrir. Podés reconectarla cuando haga falta.');
+      }
+    }
+
+    console.info(`[Mo Reader] Biblioteca indexada desde el handle nuevo: ${restored.length} sesiones en ${Math.round(performance.now() - startedAt)} ms.`);
+    return restored;
+  }
+
+  async function persistLibraryReferences(handle: FileSystemDirectoryHandleLike, references: readonly LibraryFileHandleReference[]): Promise<void> {
+    try {
+      await withTimeout(saveLibraryPaths(handle, references.map((entry) => entry.path)), 2_500);
+    } catch (reason) {
+      console.warn('[Mo Reader] No se pudo guardar el índice de rutas.', reason);
+      setLibraryNotice('La biblioteca funciona, pero este equipo no podrá recordar la carpeta al reabrir.');
+    }
+  }
+
+  async function chooseDirectory(openSessionId?: string) {
     if (!supportsDirectoryPicker()) {
+      if (!window.isSecureContext) {
+        setLibraryNotice('Esta página se abrió desde una dirección no segura. El selector de carpetas solo funciona en localhost o HTTPS. Abrí la app desde http://localhost:PUERTO.');
+      } else if (/Android/i.test(navigator.userAgent)) {
+        setLibraryNotice('Este Chrome no permite elegir carpetas. Actualizalo a la versión 132 o superior.');
+      }
       fallbackDirectoryInput.current?.click();
       return;
     }
     try {
       const startedAt = performance.now();
       setLoading('Leyendo carpeta…');
+      setLibraryProgress(null);
+      setLibraryNotice('');
+      setError('');
       const handle = await pickDirectoryHandle();
-      await saveDirectoryHandle(handle);
       storedDirectoryRef.current = handle;
       setNeedsLibraryPermission(false);
-      const cachedPaths = await loadCachedLibraryPaths(handle);
-      const paths = cachedPaths?.length ? cachedPaths : (await collectDirectoryFileHandles(handle)).map((entry) => entry.path);
-      await saveLibraryPaths(handle, paths);
-      await indexPaths(handle, paths, getLibraryId(handle.name, paths.map((path) => ({ path }))));
-      console.info(`[Mo Reader] Carpeta ${cachedPaths?.length ? 'recuperada desde su índice ligero' : 'recorrida e indexada'} en ${Math.round(performance.now() - startedAt)} ms.`);
+      const cachedTarget = openSessionId
+        ? sessions.find((session) => session.id === openSessionId) ?? null
+        : null;
+      if (cachedTarget && handle.name.toLocaleLowerCase() === libraryRootName.toLocaleLowerCase()) {
+        // La carpeta elegida es la misma biblioteca: abrir desde el catálogo
+        // evita recorrer todas las carpetas antes de mostrar la sesión.
+        setPendingSessionId(null);
+        await loadSession(cachedTarget, false);
+        if (activeSessionRef.current?.id === cachedTarget.id) {
+          void withTimeout(saveDirectoryHandle(handle), 2_500).catch((reason: unknown) => {
+            console.warn('[Mo Reader] No se pudo recordar la carpeta elegida.', reason);
+          });
+          console.info('[Mo Reader] Sesión abierta desde el catálogo sin recorrer la biblioteca.');
+          return;
+        }
+        setNeedsLibraryPermission(false);
+      }
+      // Recorrer y escanear antes de escribir en IndexedDB: un handle guardado
+      // por una versión anterior del navegador puede colgarse para siempre.
+      const restored = await loadLibraryFromHandle(handle, { persist: true });
+      if (openSessionId) {
+        const target = restored.find((session) => session.id === openSessionId);
+        setPendingSessionId(null);
+        if (target) await loadSession(target, false);
+        else {
+          setLibraryOpen(true);
+          setError('La sesión que intentabas abrir ya no está en esta carpeta. Pulsá “Releer carpeta actual” si la moviste.');
+        }
+      }
+      console.info(`[Mo Reader] Carpeta recorrida e indexada en ${Math.round(performance.now() - startedAt)} ms.`);
     } catch (reason) {
       if (reason instanceof DOMException && reason.name === 'AbortError') return;
       setError(reason instanceof Error ? reason.message : 'No se pudo conectar la biblioteca.');
     } finally {
       setLoading('');
+      setLibraryProgress(null);
     }
   }
 
@@ -1244,15 +1699,57 @@ export function App() {
     if (!handle) return chooseDirectory();
     try {
       setLoading('Releyendo carpeta actual…');
-      if (!await ensureDirectoryPermission(handle, true)) return;
-      const references = await collectDirectoryFileHandles(handle);
-      await persistLibraryReferences(handle, references);
-      const refreshed = await indexPaths(handle, references.map((entry) => entry.path), getLibraryId(handle.name, references));
+      setLibraryNotice('');
+      let granted = await requestDirectoryPermission(handle, 'read');
+      if (!granted && await directoryPermissionStatus(handle, 2_000) === 'granted') granted = true;
+      if (!granted) {
+        const permission = await directoryPermissionStatus(handle, 2_000);
+        if (permission === 'timeout' || permission === 'denied') {
+          storedDirectoryRef.current = null;
+          await withTimeout(clearLibraryPointers(), 2_500).catch(() => undefined);
+          setNeedsLibraryPermission(true);
+          setLibraryNotice('El acceso a la carpeta ya no es válido. Reiniciá la conexión y elegí la carpeta de nuevo.');
+          return;
+        }
+        setNeedsLibraryPermission(true);
+        setLibraryNotice('Chrome necesita que confirmes el acceso a la biblioteca.');
+        return;
+      }
+      const refreshed = await loadLibraryFromHandle(handle, { persist: true });
       if (activeSession && !refreshed.some((session) => session.id === activeSession.id)) {
         setError('La sesión abierta fue movida o eliminada. Su progreso se conserva.');
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo releer la carpeta actual.');
+    } finally {
+      setLoading('');
+      setLibraryProgress(null);
+    }
+  }
+
+  async function resetLibraryConnection(): Promise<void> {
+    const confirmed = window.confirm('Se olvidará la lista recordada y el acceso a la carpeta. Tus palabras, SRS, progreso y traducciones no se tocan. Después hay que elegir la carpeta de nuevo. ¿Continuar?');
+    if (!confirmed) return;
+    setLoading('Reiniciando conexión…');
+    setLibraryNotice('');
+    setError('');
+    try {
+      await Promise.allSettled([
+        withTimeout(clearLibraryPointers(), 2_500),
+        withTimeout(clearLibraryCatalog(), 2_500),
+        withTimeout(clearSessionSentenceIndexes(), 2_500),
+      ]);
+      storedDirectoryRef.current = null;
+      clearLibraryNavigation(libraryIdRef.current);
+      libraryIdRef.current = 'files:default';
+      setSessions([]);
+      setLibraryRootName('');
+      setTreeCurrentPath('');
+      setExpandedFolders(new Set());
+      setNeedsLibraryPermission(true);
+      setLibraryNotice('Biblioteca reiniciada. Elegí la carpeta de nuevo; tus palabras, SRS y progreso siguen guardados.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo reiniciar la conexión de biblioteca.');
     } finally {
       setLoading('');
     }
@@ -1363,8 +1860,9 @@ export function App() {
       console.info('[Mo Reader] Sesión derivada: escribiendo "' + baseName + '" en ' + destination + '.');
       report('Actualizando biblioteca…');
       const references = await collectDirectoryFileHandles(directory);
-      await persistLibraryReferences(directory, references);
-      const restored = await indexPaths(directory, references.map((entry) => entry.path));
+      const restored = await indexReferences(references);
+      void persistLibraryReferences(directory, references);
+      rememberLibraryCatalog(directory, restored, references);
       const created = restored.find((session) => session.name === baseName && sessionMatchesDestination(session, topic, collection));
       if (!created) throw new Error('La sesión se creó, pero no apareció en la biblioteca.');
       setReusePackageSource(null);
@@ -1444,8 +1942,9 @@ export function App() {
       await writeGeneratedSession(directory, destination, baseName, audio, transcript, `${baseName}.mp3`);
       report('Actualizando biblioteca…');
       const references = await collectDirectoryFileHandles(directory);
-      await persistLibraryReferences(directory, references);
-      const restored = await indexPaths(directory, references.map((entry) => entry.path));
+      const restored = await indexReferences(references);
+      void persistLibraryReferences(directory, references);
+      rememberLibraryCatalog(directory, restored, references);
       const created = restored.find((session) => session.name === baseName && sessionMatchesDestination(session, topic, collection));
       if (!created) throw new Error('La sesión se creó, pero no apareció en la biblioteca.');
       setUploadedAudioOpen(false);
@@ -1456,20 +1955,92 @@ export function App() {
     }
   }
 
-  async function reconnectDirectory() {
+  async function reconnectDirectory(openSessionId?: string) {
     const handle = storedDirectoryRef.current;
-    if (!handle) return chooseDirectory();
+    if (!handle) return chooseDirectory(openSessionId);
     try {
-      if (!await ensureDirectoryPermission(handle, true)) return;
+      setLibraryNotice('');
+      setError('');
+      let granted = await requestDirectoryPermission(handle, 'read');
+      if (!granted && await directoryPermissionStatus(handle, 2_000) === 'granted') granted = true;
+      if (!granted) {
+        const permission = await directoryPermissionStatus(handle, 2_000);
+        if (permission === 'timeout' || permission === 'denied') {
+          storedDirectoryRef.current = null;
+          await withTimeout(clearLibraryPointers(), 2_500).catch(() => undefined);
+          setLibraryNotice('El acceso guardado ya no es válido. Reiniciá la conexión y elegí la carpeta de nuevo.');
+        } else {
+          setLibraryNotice('Chrome necesita que confirmes el acceso a la biblioteca.');
+        }
+        setNeedsLibraryPermission(true);
+        return;
+      }
       setNeedsLibraryPermission(false);
-      const references = await collectDirectoryFileHandles(handle);
-      await persistLibraryReferences(handle, references);
-      const restored = await indexPaths(handle, references.map((entry) => entry.path));
-      const lastSession = restored.find((session) => session.id === getLastSessionId());
-      if (lastSession) await loadSession(lastSession, false);
+      const targetId = openSessionId ?? getLastSessionId();
+      if (targetId && sessions.length > 0) {
+        const cachedTarget = sessions.find((session) => session.id === targetId) ?? null;
+        if (cachedTarget) {
+          // Con el permiso recién concedido, el catálogo ya tiene las rutas.
+          // Abrir la sesión directamente evita el recorrido completo.
+          setPendingSessionId(null);
+          await loadSession(cachedTarget, false);
+          if (activeSessionRef.current?.id === cachedTarget.id) return;
+        }
+        // No se recorre automáticamente: si la caché no alcanza, el usuario
+        // decide explícitamente con “Releer carpeta actual”.
+        const permissionAfterFailure = await directoryPermissionStatus(handle, 1_500);
+        setNeedsLibraryPermission(permissionAfterFailure !== 'granted');
+        setError('');
+        setPendingSessionId(targetId);
+        setLibraryOpen(true);
+        setLibraryNotice('No se pudo abrir la sesión desde la lista recordada. La carpeta pudo cambiar; pulsá “Releer carpeta actual” para actualizarla. No se recorrió nada automáticamente.');
+        return;
+      }
+      const restored = await loadLibraryFromHandle(handle, { persist: true });
+      const target = openSessionId
+        ? restored.find((session) => session.id === openSessionId)
+        : restored.find((session) => session.id === getLastSessionId());
+      setPendingSessionId(null);
+      if (target) {
+        await loadSession(target, false);
+      } else if (openSessionId) {
+        setLibraryOpen(true);
+        setError('La sesión que intentabas abrir ya no está en esta carpeta. Pulsá “Releer carpeta actual” si la moviste.');
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo volver a conectar la biblioteca.');
+    } finally {
+      setLoading('');
+      setLibraryProgress(null);
     }
+  }
+
+  function openLibrarySession(session: ReaderSession): void {
+    const handle = storedDirectoryRef.current;
+    const needsConnection = !session.audio.file && (needsLibraryPermission || !handle);
+    if (!needsConnection) {
+      setPendingSessionId(null);
+      void loadSession(session);
+      return;
+    }
+
+    setPendingSessionId(session.id);
+    if (handle?.requestPermission) {
+      // La petición se lanza en el mismo gesto del usuario, antes de cualquier await.
+      void requestDirectoryPermission(handle, 'read').then((granted) => {
+        if (granted) {
+          setNeedsLibraryPermission(false);
+          void reconnectDirectory(session.id);
+        } else {
+          setNeedsLibraryPermission(true);
+          setLibraryNotice('Chrome no dio permiso para abrir la sesión. Pulsá “Reconectar” para intentarlo de nuevo.');
+        }
+      });
+      return;
+    }
+
+    // Sin handle o sin requestPermission: el selector también debe abrirse en este gesto.
+    void chooseDirectory(session.id);
   }
 
   // `override` permite reparar la traducción que se acaba de cargar aunque el
@@ -1510,7 +2081,9 @@ export function App() {
 
       if (requestedDirectory) {
         try {
-          writableDirectory = await ensureDirectoryPermission(requestedDirectory, true, 'readwrite') ? requestedDirectory : null;
+          let writable = await requestDirectoryPermission(requestedDirectory, 'readwrite');
+          if (!writable) writable = await ensureDirectoryPermission(requestedDirectory, true, 'readwrite');
+          writableDirectory = writable ? requestedDirectory : null;
           if (!writableDirectory) console.warn('[Mo Reader] Permiso de escritura denegado; la traducción se guardará en el dispositivo.');
         } catch (reason) {
           console.warn('[Mo Reader] No se pudo pedir permiso de escritura; se guardará en el dispositivo.', reason);
@@ -1557,23 +2130,54 @@ export function App() {
 
       if (writableDirectory) {
         const targetDirectory = writableDirectory;
+        const translationBlob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
+        let sessionFolder = directoryHandlesRef.current.get(normalizeLibraryPath(session.folderPath)) ?? null;
+        let written = false;
         try {
-          await writeSessionTranslation(targetDirectory, session.folderPath, session.name, new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
-          parsedSessionCacheRef.current.delete(session.id);
-          const references = await collectDirectoryFileHandles(targetDirectory);
-          await persistLibraryReferences(targetDirectory, references);
-          const restored = await indexPaths(targetDirectory, references.map((entry) => entry.path));
-          const created = restored.find((candidate) => candidate.id === session.id);
-          setSessions(restored);
-          if (created) await loadSession(created, false);
-          setTranslationNotice({ message: 'Traducción guardada en la carpeta de la sesión.', action: { label: 'Descargar copia', run: download } });
+          if (!sessionFolder) {
+            // Primero la vía liviana; solo si falla se recorre para obtener el
+            // handle directo de la carpeta de la sesión.
+            try {
+              await writeSessionTranslation(targetDirectory, session.folderPath, session.name, translationBlob);
+              written = true;
+            } catch (firstReason) {
+              sessionFolder = await resolveSessionFolderHandle(targetDirectory, session.folderPath);
+              if (!sessionFolder) throw firstReason;
+              await writeTranslationToSessionFolder(sessionFolder, session.name, translationBlob);
+              written = true;
+            }
+          } else {
+            await writeTranslationToSessionFolder(sessionFolder, session.name, translationBlob);
+            written = true;
+          }
         } catch (reason) {
+          const detail = reason instanceof Error && reason.name ? ` (${reason.name})` : '';
           console.warn('[Mo Reader] No se pudo escribir el .es.json en la carpeta; queda guardada en el dispositivo.', reason);
           applyLocalTranslation(session, result, activeParsed);
           setTranslationNotice({
-            message: 'No se pudo escribir en la carpeta; la traducción quedó guardada en este dispositivo.',
+            message: `No se pudo escribir en la carpeta${detail}; la traducción quedó guardada en este dispositivo.`,
             action: { label: 'Descargar .es.json', run: download },
           });
+        }
+
+        if (written) {
+          parsedSessionCacheRef.current.delete(session.id);
+          try {
+            const walk = await walkDirectoryReport(targetDirectory);
+            directoryHandlesRef.current = new Map(
+              walk.directories.map((entry) => [normalizeLibraryPath(entry.path), entry.handle]),
+            );
+            const references = walk.entries;
+            const restored = await indexReferences(references);
+            void persistLibraryReferences(targetDirectory, references);
+            rememberLibraryCatalog(targetDirectory, restored, references);
+            const created = restored.find((candidate) => candidate.id === session.id);
+            setSessions(restored);
+            if (created) await loadSession(created, false);
+          } catch (reason) {
+            console.warn('[Mo Reader] La traducción se escribió, pero no se pudo actualizar la biblioteca.', reason);
+          }
+          setTranslationNotice({ message: 'Traducción guardada en la carpeta de la sesión.', action: { label: 'Descargar copia', run: download } });
         }
       } else {
         applyLocalTranslation(session, result, activeParsed);
@@ -1638,7 +2242,7 @@ export function App() {
       if (!directory) throw initialReason;
       console.warn('[Mo Reader] La resolución rápida falló; reintentando la sesión con handles directos.', initialReason);
       const references = await collectDirectoryFileHandles(directory);
-      await persistLibraryReferences(directory, references);
+      void persistLibraryReferences(directory, references);
       const directFiles = new Map(libraryFilesFromHandleReferences(references).map((entry) => [entry.path.replace(/\\/g, '/'), entry]));
       const direct = (entry: typeof session.audio) => directFiles.get(entry.path.replace(/\\/g, '/')) ?? entry;
       const files = await Promise.all([
@@ -1785,7 +2389,14 @@ export function App() {
     } catch (reason) {
       if (requestId === sessionLoadRequestRef.current) {
         const message = reason instanceof Error ? reason.message : 'No se pudo abrir la sesión.';
-        setError(message);
+        if (isPermissionError(reason)) {
+          setNeedsLibraryPermission(true);
+          setPendingSessionId(session.id);
+          setLibraryOpen(true);
+          setError('Chrome necesita que reconectes la carpeta para abrir esta sesión. Pulsá “Reconectar” y se abrirá.');
+        } else {
+          setError(message);
+        }
         console.error('[Mo Reader] No se pudo preparar la sesión.', { session: session.name, totalMs: Math.round(performance.now() - startedAt), error: message });
       }
     } finally {
@@ -1956,15 +2567,6 @@ export function App() {
     seekTo(parsed.words[target].start);
   }
 
-  function toggleCategory(category: string) {
-    setExpandedCategories((current) => {
-      const next = new Set(current);
-      if (next.has(category)) next.delete(category);
-      else next.add(category);
-      return next;
-    });
-  }
-
   async function applyUpdate(): Promise<void> {
     if (!('serviceWorker' in navigator)) return;
     const registration = updateRegistration ?? await navigator.serviceWorker.getRegistration();
@@ -2075,32 +2677,17 @@ export function App() {
       if (tapTimerRef.current !== null) window.clearTimeout(tapTimerRef.current);
       tapTimerRef.current = null;
       suppressedClickRef.current = { index, until: performance.now() + 1_200 };
-      wordModalWordRef.current = entry.hanzi;
-      wordModalContextRef.current = parsed.words
+      const context = parsed.words
         .slice(Math.max(0, index - 8), Math.min(parsed.words.length, index + 9))
         .map((item) => item.text.trim())
         .join('');
-      stopInsightAudio();
-      setWordModalEntry(entry);
-      setWordModalInsight(null);
-      setLexicalStatus('idle');
-      setLexicalError('');
-      setInsightStatus('idle');
-      setInsightError('');
-      setInsightAudioError('');
-      void loadReferencesFor(entry.hanzi);
-      void loadTutorFor(entry.hanzi);
-      void loadWordInsight(entry.hanzi).then((insight) => {
-        if (wordModalWordRef.current === entry.hanzi) setWordModalInsight(insight);
-      }).catch(() => {
-        if (wordModalWordRef.current === entry.hanzi) setWordModalInsight(null);
-      });
+      presentWordModal(entry, 'replace', context);
       void recordWordInteraction({ type: 'word_card_opened', entry, sessionId: activeSession?.id }).then((updated) => {
         setWordRecords((current) => current.some((record) => record.word === updated.word) ? current.map((record) => record.word === updated.word ? updated : record) : [...current, updated]);
       }).catch((reason: unknown) => console.warn('[Mo Reader] No se pudo registrar la consulta.', reason));
     }, LONG_PRESS_DELAY_MS);
     pressGestureRef.current = { pointerId, index, startX, startY, timer };
-  }, [activeSession, effectiveDictionary, loadReferencesFor, parsed, stopInsightAudio]);
+  }, [activeSession, effectiveDictionary, parsed, presentWordModal]);
 
   const openAiSettings = useCallback(() => {
     void loadAiSecrets(aiSettings.credentialStorage).then((secrets) => {
@@ -2207,6 +2794,11 @@ export function App() {
   const generateCurrentInsight = useCallback(async () => {
     const entry = wordModalEntry;
     if (!entry || insightStatus === 'loading') return;
+    if (!hasLexicalEntryValue(entry)) {
+      setInsightStatus('error');
+      setInsightError('Genera primero la ficha léxica de la palabra: la explicación necesita pinyin y significado.');
+      return;
+    }
     setInsightStatus('loading');
     setInsightError('');
     recordInteraction('insight_requested', entry, { provider: 'openrouter', model: aiSettings.openRouterWordModel });
@@ -2247,6 +2839,8 @@ export function App() {
       if (wordModalWordRef.current === entry.hanzi) {
         setWordModalEntry(entry);
         setLexicalStatus('idle');
+        setInsightStatus('idle');
+        setInsightError('');
       }
     } catch (reason) {
       if (wordModalWordRef.current !== current.hanzi) return;
@@ -2363,41 +2957,14 @@ export function App() {
 
   const openCollectionWord = useCallback((record: WordRecord) => {
     const entry: DictionaryEntry = { hanzi: record.word, pinyin: record.pinyin, meaning: record.meaning, hoverCount: 0, lexicalStatus: record.lexicalStatus };
-    wordModalWordRef.current = entry.hanzi;
-    wordModalContextRef.current = '';
-    setWordModalEntry(entry);
-    setWordModalInsight(null);
-    setLexicalStatus('idle');
-    setLexicalError('');
-    setInsightStatus('idle');
-    setInsightError('');
-    setInsightAudioError('');
-    void loadReferencesFor(entry.hanzi);
-    void loadTutorFor(entry.hanzi);
-    void loadWordInsight(entry.hanzi).then((insight) => {
-      if (wordModalWordRef.current === entry.hanzi) setWordModalInsight(insight);
-    }).catch(() => undefined);
-  }, [loadReferencesFor, loadTutorFor]);
+    presentWordModal(entry, 'replace');
+  }, [presentWordModal]);
 
   const openFreeWord = useCallback((hanzi: string) => {
     const word = hanzi.trim();
     if (!word) return;
-    const entry: DictionaryEntry = effectiveDictionary.get(word) ?? { hanzi: word, pinyin: '', meaning: '', hoverCount: 0, lexicalStatus: 'provisional' as const };
-    wordModalWordRef.current = entry.hanzi;
-    wordModalContextRef.current = '';
-    setWordModalEntry(entry);
-    setWordModalInsight(null);
-    setLexicalStatus('idle');
-    setLexicalError('');
-    setInsightStatus('idle');
-    setInsightError('');
-    setInsightAudioError('');
-    void loadReferencesFor(entry.hanzi);
-    void loadTutorFor(entry.hanzi);
-    void loadWordInsight(entry.hanzi).then((insight) => {
-      if (wordModalWordRef.current === entry.hanzi) setWordModalInsight(insight);
-    }).catch(() => undefined);
-  }, [effectiveDictionary, loadReferencesFor, loadTutorFor]);
+    presentWordModal(resolveWordEntry(word), 'replace');
+  }, [presentWordModal, resolveWordEntry]);
 
   const toggleRecordFavorite = useCallback(async (record: WordRecord) => {
     try {
@@ -2548,6 +3115,56 @@ export function App() {
     pressGestureRef.current = null;
   }, []);
 
+  function renderLibrarySession(session: ReaderSession, depth: number, pathLabel = '') {
+    const progress = getProgress(session.id);
+    const percent = progress?.duration ? Math.round(progress.currentTime / progress.duration * 100) : 0;
+    return (
+      <button
+        className={`session-row tree-session${activeSession?.id === session.id ? ' active' : ''}`}
+        key={session.id}
+        style={{ paddingLeft: `${20 + depth * 14}px` }}
+        onClick={() => { setQuery(''); openLibrarySession(session); }}
+      >
+        <span className="session-main">
+          <strong>{session.name}</strong>
+          <small>{pathLabel ? `${pathLabel} · ` : ''}{session.translation ? 'ES disponible' : 'Sin traducción'}</small>
+        </span>
+        <span className="progress-label">{progress?.completed ? '✓' : `${percent}%`}</span>
+      </button>
+    );
+  }
+
+  function renderLibraryFolder(folder: LibraryTreeFolder, depth: number) {
+    const expanded = expandedFolders.has(folder.path);
+    const hasChildren = folder.folders.length > 0 || folder.sessions.length > 0;
+    return (
+      <div className="tree-folder" key={folder.path}>
+        <div className="tree-folder-row" style={{ paddingLeft: `${depth * 14}px` }}>
+          {hasChildren ? (
+            <button
+              className={`tree-toggle${expanded ? ' expanded' : ''}`}
+              onClick={() => toggleLibraryFolder(folder.path)}
+              aria-label={`${expanded ? 'Contraer' : 'Expandir'} ${folder.name}`}
+              aria-expanded={expanded}
+            >{expanded ? '▾' : '▸'}</button>
+          ) : <span className="tree-toggle is-empty" aria-hidden="true" />}
+          <button className="tree-folder-name" onClick={() => enterLibraryFolder(folder.path)}>
+            <span>{folder.name}</span>
+            <small>{folder.totalSessions}</small>
+          </button>
+        </div>
+        {expanded && (
+          <div className="tree-folder-children">
+            {folder.folders.map((child) => renderLibraryFolder(child, depth + 1))}
+            {folder.sessions.map((session) => renderLibrarySession(session, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const libraryPanelVisible = screen === 'reader' && libraryOpen;
+
   return (
     <main className={`app-shell controls-${controlsMode}`}>
       <audio
@@ -2587,77 +3204,101 @@ export function App() {
         </div>
       </header>}
 
-      {loading && <div className="message">{loading}</div>}
-      {error && <div className="message error">{error}</div>}
-      {needsLibraryPermission && <div className="message reconnect-message"><span>Chrome necesita permiso para volver a abrir tu biblioteca.</span><button onClick={() => void reconnectDirectory()}>Reconectar</button></div>}
+      {!libraryPanelVisible && loading && <div className="message">{loading}</div>}
+      {!libraryPanelVisible && error && <div className="message error">{error}</div>}
+      {!libraryPanelVisible && needsLibraryPermission && <div className="message reconnect-message"><span>Chrome necesita permiso para abrir la biblioteca.</span><button onClick={() => void reconnectDirectory(pendingSession?.id)}>{pendingSession ? 'Abrir sesión' : 'Reconectar'}</button></div>}
       {translationNotice && <div className="message notice" role="status"><span>{translationNotice.message}</span><div className="notice-actions">{translationNotice.action && <button onClick={translationNotice.action.run}>{translationNotice.action.label}</button>}<button className="notice-dismiss" onClick={() => setTranslationNotice(null)} aria-label="Descartar aviso">×</button></div></div>}
       {updateRegistration && <div className="update-banner" role="status"><span>Nueva versión disponible.</span><button onClick={() => void applyUpdate()}>Actualizar ahora</button></div>}
       {showBackupReminder && <div className="backup-reminder" role="status"><span>Tienes cambios sin respaldar. El audio TTS cuesta créditos; guarda un backup.</span><button onClick={() => { setBackupReminderDismissed(true); openAiSettings(); }}>Hacer backup</button><button className="backup-reminder-dismiss" onClick={() => setBackupReminderDismissed(true)} aria-label="Descartar aviso">×</button></div>}
 
       {screen === 'reader' && libraryOpen && (
-        <div className="panel-backdrop" onClick={() => activeSession && setLibraryOpen(false)}>
+        <div className="panel-backdrop" onClick={() => setLibraryOpen(false)}>
           <aside className="library-panel" onClick={(event) => event.stopPropagation()}>
             <div className="panel-header">
-              <div><p className="eyebrow">BIBLIOTECA</p><h2>{sessions.length} sesiones · {groupedSessions.length} bibliotecas</h2></div>
+              <div><p className="eyebrow">BIBLIOTECA</p><h2>{sessions.length} sesiones</h2></div>
               <div className="panel-header-actions">
                 <button className="icon-button icon-with-svg" onClick={() => setScreen('explanations')} aria-label="Abrir explicaciones guardadas"><UiIcon name="explanation"/></button>
                 <button className="icon-button icon-with-svg" onClick={openAiSettings} aria-label="Configurar IA y voz"><UiIcon name="settings"/></button>
-                {activeSession && <button className="icon-button" onClick={() => setLibraryOpen(false)} aria-label="Cerrar">×</button>}
+                <button className="icon-button" onClick={() => setLibraryOpen(false)} aria-label="Cerrar">×</button>
               </div>
+            </div>
+            <div className="library-status" aria-live="polite">
+              {loading && <div className="library-status-line"><strong>{loading}</strong>{libraryProgress && <small>{libraryProgress.directories} carpetas · {libraryProgress.files} archivos</small>}</div>}
+              {error && <div className="message error">{error}</div>}
+              {needsLibraryPermission && (
+                <div className="library-permission-card">
+                  <strong>{sessions.length > 0 ? 'Biblioteca lista; falta permiso para abrir sesiones' : 'Chrome necesita permiso para leer la biblioteca'}</strong>
+                  <p>{pendingSession ? <>Sesión pendiente: <strong>{pendingSession.name}</strong>. Reconectá la carpeta y se abrirá.</> : 'La lista recordada sigue visible. Reconectá la carpeta para abrir sus sesiones.'}</p>
+                  <div className="library-permission-actions">
+                    <button className="primary-action" onClick={() => void reconnectDirectory(pendingSession?.id)}>{pendingSession ? 'Abrir sesión' : 'Reconectar'}</button>
+                    <button className="library-refresh" onClick={() => void chooseDirectory(pendingSession?.id)}>Elegir otra carpeta</button>
+                  </div>
+                </div>
+              )}
+              {libraryNotice && <div className="library-notice" role="status">{libraryNotice}</div>}
             </div>
             {sessions.length === 0 ? (
               <div className="library-empty">
                 <span className="welcome-icon">听</span>
                 <h3>Conecta tu biblioteca</h3>
-                <p>Selecciona la carpeta <strong>MoReader</strong> o directamente <strong>sessions</strong>.</p>
+                <p>Seleccioná la carpeta que contiene tus bibliotecas o directamente <strong>sessions</strong>.</p>
                 <button className="primary-action" onClick={() => void chooseDirectory()}>Seleccionar carpeta</button>
               </div>
             ) : (
               <>
-                {recentSessions.length > 0 && (
+                {recentSessions.length > 0 && !query.trim() && (
                   <section className="recent-section">
                     <p className="section-label">ÚLTIMAS SESIONES</p>
                     {recentSessions.map((session) => (
-                      <button className="recent-row" key={session.id} onClick={() => void loadSession(session)}>
+                      <button className="recent-row" key={session.id} onClick={() => openLibrarySession(session)}>
                         <span>{session.name}</span><small>{getSessionLibraryLocation(session).topic} · {getSessionLibraryLocation(session).collection === IMPORTED_COLLECTION ? 'Importada' : 'Derivada'}</small>
                       </button>
                     ))}
                   </section>
                 )}
-                <input className="search-input" type="search" placeholder="Buscar sesión…" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
-                <div className="category-list">
-                  {groupedSessions.map(([category, collections]) => {
-                    const expanded = expandedCategories.has(category) || query.length > 0;
-                    const itemCount = [...collections.values()].reduce((total, items) => total + items.length, 0);
-                    return (
-                      <section className="category" key={category}>
-                        <button className="category-header" onClick={() => toggleCategory(category)}>
-                          <span>{expanded ? '▾' : '▸'} {category}</span><span>{itemCount}</span>
-                        </button>
-                        {expanded && [IMPORTED_COLLECTION, DERIVED_COLLECTION].map((collectionName) => {
-                          const items = collections.get(collectionName);
-                          if (!items?.length) return null;
-                          return <div className="library-collection" key={collectionName}>
-                            <p className="library-collection-label"><span>{collectionName === IMPORTED_COLLECTION ? 'Importadas' : 'Sesiones derivadas'}</span><span>{items.length}</span></p>
-                            {items.map((session) => {
-                              const progress = getProgress(session.id);
-                              const percent = progress?.duration ? Math.round(progress.currentTime / progress.duration * 100) : 0;
-                              return (
-                                <button className={`session-row${activeSession?.id === session.id ? ' active' : ''}`} key={session.id} onClick={() => void loadSession(session)}>
-                                  <span className="session-main"><strong>{session.name}</strong><small>{session.translation ? 'ES disponible' : 'Sin traducción'}</small></span>
-                                  <span className="progress-label">{progress?.completed ? '✓' : `${percent}%`}</span>
-                                </button>
-                              );
-                            })}
-                          </div>;
-                        })}
-                      </section>
-                    );
-                  })}
-                </div>
+                <input className="search-input" type="search" placeholder="Buscar carpeta o sesión…" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+                {query.trim() ? (
+                  <div className="library-search-results">
+                    {searchResults && (searchResults.folders.length > 0 || searchResults.sessions.length > 0) ? (
+                      <>
+                        {searchResults.folders.map((folder) => (
+                          <button className="search-result-folder" key={`folder:${folder.path}`} onClick={() => enterLibraryFolder(folder.path)}>
+                            <strong>{folder.name}</strong>
+                            <small>{folder.path} · {folder.totalSessions} {folder.totalSessions === 1 ? 'sesión' : 'sesiones'}</small>
+                          </button>
+                        ))}
+                        {searchResults.sessions.map(({ folder, session }) => renderLibrarySession(session, 0, folder.path))}
+                      </>
+                    ) : (
+                      <p className="library-search-empty">No se encontraron carpetas ni sesiones.</p>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <nav className="library-breadcrumb" aria-label="Ruta de la biblioteca">
+                      <button className="breadcrumb-back" onClick={goBackLibraryFolder} disabled={!treeCurrentPath} aria-label="Subir un nivel">←</button>
+                      {breadcrumbs.map((crumb, index) => (
+                        <span className="breadcrumb-crumb" key={crumb.path || 'root'}>
+                          {index > 0 && <span className="breadcrumb-sep" aria-hidden="true">›</span>}
+                          <button
+                            className={index === breadcrumbs.length - 1 ? 'active' : ''}
+                            onClick={() => goToLibraryCrumb(crumb.path)}
+                          >{index === 0 ? (libraryRootName || 'Biblioteca') : crumb.name}</button>
+                        </span>
+                      ))}
+                    </nav>
+                    <div className="library-tree">
+                      {currentFolder.folders.map((folder) => renderLibraryFolder(folder, 0))}
+                      {currentFolder.sessions.map((session) => renderLibrarySession(session, 0))}
+                      {currentFolder.folders.length === 0 && currentFolder.sessions.length === 0 && (
+                        <p className="library-tree-empty">Esta carpeta no tiene sesiones.</p>
+                      )}
+                    </div>
+                  </>
+                )}
               </>
             )}
-            {sessions.length > 0 && <div className="library-actions"><button className="library-refresh" onClick={() => setUploadedAudioOpen(true)}>Crear desde audio existente</button><button className="library-refresh" onClick={() => void refreshCurrentDirectory()}>Releer carpeta actual</button><button className="library-refresh" onClick={() => void chooseDirectory()}>Elegir biblioteca o tema</button></div>}
+            {sessions.length > 0 && <div className="library-actions"><button className="library-refresh" onClick={() => setUploadedAudioOpen(true)}>Crear desde audio existente</button><button className="library-refresh" onClick={() => void refreshCurrentDirectory()}>Releer carpeta actual</button><button className="library-refresh" onClick={() => void chooseDirectory()}>Elegir biblioteca o tema</button><button className="library-refresh library-reset" onClick={() => void resetLibraryConnection()}>Reiniciar conexión de biblioteca</button></div>}
           </aside>
         </div>
       )}
@@ -2762,7 +3403,7 @@ export function App() {
         </>
       )}
       <Suspense fallback={null}>
-      {wordModalEntry && <WordDetailsModal entry={wordModalEntry} insight={wordModalInsight} insightStatus={insightStatus} insightError={insightError} lexicalStatus={lexicalStatus} lexicalError={lexicalError} audioStatus={insightAudioStatus} audioError={insightAudioError} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} favorite={wordRecords.find((record) => record.word === wordModalEntry.hanzi)?.favorite ?? false} fontFamily={fontFamily} wordTtsPreference={wordTtsPreference} wordTtsVoice={wordTtsPreference === 'azure-speech' ? aiSettings.azureVoice : wordTtsPreference === 'elevenlabs' ? (aiSettings.elevenLabsVoiceName || 'ElevenLabs') : 'Automático'} references={sortedReferences} referencesStatus={referencesStatus} referencesError={referencesError} referencesProgress={referencesProgress} referencesLimitReached={referencesLimitReached} referencesVisibleCount={referencesVisibleCount} referencesLibraryAvailable={sessions.length > 0} availableSessionIds={availableSessionIds} playingReferenceId={playingReferenceId} referenceAudioStatus={referenceAudioStatus} referenceAudioError={referenceAudioError} canGenerateReferenceAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onWordTtsPreferenceChange={updateWordTtsPreference} onClose={closeWordModal} onOpenSettings={openAiSettings} onGenerateLexical={() => void generateCurrentLexicalEntry()} onGenerate={() => void generateCurrentInsight()} onAudioAction={() => void handleInsightAudio()} onToggleFavorite={() => void toggleModalFavorite()} onRequestReferences={requestReferences} onContinueReferences={continueReferences} onShowMoreReferences={showMoreReferences} onPlayReference={playReferenceAudio} onOpenReferenceInReader={openReferenceInReader} onGenerateReferenceAudio={(reference) => void generateReferenceTts(reference)} tutorRecord={tutorRecord} tutorStatus={tutorStatus} tutorError={tutorError} tutorAudioStatus={tutorAudioStatus} tutorAudioError={tutorAudioError} tutorSuggestions={tutorSuggestions} canGenerateTutor={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeTutorAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerateTutor={(words, question) => void generateCurrentTutor(words, question)} onTutorAudioAction={() => void handleTutorAudio()} onTutorImportAudio={(file) => void importTutorAudio(file)} onTutorToggleFavorite={() => void toggleCurrentTutorFavorite()} />}
+      {wordModalEntry && <WordDetailsModal entry={wordModalEntry} savedWords={savedWords} insight={wordModalInsight} wordTrail={wordModalTrail} characterMatches={wordModalCharacterMatches} onTrailSelect={goToWordModalTrail} onOpenRelatedWord={openRelatedWordModal} insightStatus={insightStatus} insightError={insightError} lexicalStatus={lexicalStatus} lexicalError={lexicalError} audioStatus={insightAudioStatus} audioError={insightAudioError} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} favorite={wordRecords.find((record) => record.word === wordModalEntry.hanzi)?.favorite ?? false} fontFamily={fontFamily} wordTtsPreference={wordTtsPreference} wordTtsVoice={wordTtsPreference === 'azure-speech' ? aiSettings.azureVoice : wordTtsPreference === 'elevenlabs' ? (aiSettings.elevenLabsVoiceName || 'ElevenLabs') : 'Automático'} references={sortedReferences} referencesStatus={referencesStatus} referencesError={referencesError} referencesProgress={referencesProgress} referencesLimitReached={referencesLimitReached} referencesVisibleCount={referencesVisibleCount} referencesLibraryAvailable={sessions.length > 0} availableSessionIds={availableSessionIds} playingReferenceId={playingReferenceId} referenceAudioStatus={referenceAudioStatus} referenceAudioError={referenceAudioError} canGenerateReferenceAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onWordTtsPreferenceChange={updateWordTtsPreference} onClose={closeWordModal} onOpenSettings={openAiSettings} onGenerateLexical={() => void generateCurrentLexicalEntry()} onGenerate={() => void generateCurrentInsight()} onAudioAction={() => void handleInsightAudio()} onToggleFavorite={() => void toggleModalFavorite()} onRequestReferences={requestReferences} onContinueReferences={continueReferences} onShowMoreReferences={showMoreReferences} onPlayReference={playReferenceAudio} onOpenReferenceInReader={openReferenceInReader} onGenerateReferenceAudio={(reference) => void generateReferenceTts(reference)} tutorRecord={tutorRecord} tutorStatus={tutorStatus} tutorError={tutorError} tutorAudioStatus={tutorAudioStatus} tutorAudioError={tutorAudioError} tutorSuggestions={tutorSuggestions} canGenerateTutor={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeTutorAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerateTutor={(words, question) => void generateCurrentTutor(words, question)} onTutorAudioAction={() => void handleTutorAudio()} onTutorImportAudio={(file) => void importTutorAudio(file)} onTutorToggleFavorite={() => void toggleCurrentTutorFavorite()} />}
       {sessionExportOpen && activeSession && parsed && <SessionExportModal sessionName={activeSession.name} parsed={parsed} dictionary={effectiveDictionary} onCreateMission={() => { setSessionExportOpen(false); setReusePackageSource('session'); }} onClose={() => setSessionExportOpen(false)} />}
       {reusePackageSource && <ReusePackageModal records={wordRecords} reviewWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))} parsed={parsed ?? undefined} sessionName={activeSession?.name} initialScope={reusePackageSource} onClose={() => setReusePackageSource(null)} onGenerateSession={generateDerivedSession} />}
       {textReviewRequest && <GeneratedTextReviewModal text={textReviewRequest.text} model={textReviewRequest.model} onCancel={closeGeneratedTextReview} onAccept={acceptGeneratedTextReview} />}

@@ -1,5 +1,8 @@
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { splitMeanings } from '../domain/hud';
+import { hasLexicalEntry as hasLexicalEntryValue } from '../domain/dictionary-entry';
+import { buildWordMemoryMap } from '../domain/word-memory-map';
+import type { CharacterMatch } from '../domain/character-relations';
 import { formatReferenceTime } from '../domain/reference-display';
 import type { TutorExplanationRecord } from '../domain/tutor';
 import type { WordInsight } from '../domain/enrichment';
@@ -10,6 +13,7 @@ import { UiIcon } from './UiIcon';
 
 interface WordDetailsModalProps {
   entry: DictionaryEntry;
+  savedWords: ReadonlySet<string>;
   insight: WordInsight | null;
   insightStatus: 'idle' | 'loading' | 'error';
   insightError: string;
@@ -34,6 +38,10 @@ interface WordDetailsModalProps {
   referenceAudioStatus: Record<string, 'loading' | 'error'>;
   referenceAudioError: string;
   canGenerateReferenceAudio: boolean;
+  wordTrail: readonly string[];
+  characterMatches: readonly CharacterMatch[];
+  onTrailSelect(index: number): void;
+  onOpenRelatedWord(word: string): void;
   tutorRecord: TutorExplanationRecord | null;
   tutorStatus: 'idle' | 'loading' | 'error';
   tutorError: string;
@@ -65,6 +73,47 @@ function parseComparisonWords(value: string): string[] {
   return [...new Set(value.split(/[,，、;；\s]+/).map((word) => word.trim()).filter(Boolean))];
 }
 
+interface MemoryChip {
+  word: string;
+  saved: boolean;
+}
+
+interface MemoryGroup {
+  kind: 'alternative' | 'collocation';
+  chips: MemoryChip[];
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function highlightMemoryUnits(text: string, groups: readonly MemoryGroup[]): ReactNode {
+  const classes = new Map<string, string>();
+  for (const group of groups) {
+    for (const chip of group.chips) {
+      const word = chip.word.trim();
+      if (!word) continue;
+      classes.set(word, group.kind === 'collocation' ? 'word-memory-mark is-collocation' : 'word-memory-mark');
+    }
+  }
+  const targets = [...classes.keys()].sort((left, right) => right.length - left.length);
+  if (!targets.length) return text;
+  const pattern = new RegExp(`(${targets.map(escapeRegExp).join('|')})`, 'g');
+  return text.split(pattern).map((part, index) => {
+    const className = classes.get(part);
+    return className
+      ? <mark className={className} key={`${part}-${index}`}>{part}</mark>
+      : <span key={`${part}-${index}`}>{part}</span>;
+  });
+}
+
+function highlightCharacters(word: string, shared: readonly string[]): ReactNode {
+  const sharedSet = new Set(shared);
+  return [...word].map((character, index) => sharedSet.has(character)
+    ? <mark className="word-memory-char" key={`${character}-${index}`}>{character}</mark>
+    : <span key={`${character}-${index}`}>{character}</span>);
+}
+
 function highlightReferenceText(text: string, word: string): ReactNode {
   const target = word.trim();
   if (!target) return text;
@@ -93,17 +142,54 @@ async function copyText(text: string): Promise<void> {
   area.remove();
 }
 
-export function WordDetailsModal({ entry, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, fontFamily, wordTtsPreference, wordTtsVoice, references, referencesStatus, referencesError, referencesProgress, referencesLimitReached, referencesVisibleCount, referencesLibraryAvailable, availableSessionIds, playingReferenceId, referenceAudioStatus, referenceAudioError, canGenerateReferenceAudio, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onRequestReferences, onContinueReferences, onShowMoreReferences, onPlayReference, onOpenReferenceInReader, onGenerateReferenceAudio, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
+export function WordDetailsModal({ entry, savedWords, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, fontFamily, wordTtsPreference, wordTtsVoice, references, referencesStatus, referencesError, referencesProgress, referencesLimitReached, referencesVisibleCount, referencesLibraryAvailable, availableSessionIds, playingReferenceId, referenceAudioStatus, referenceAudioError, canGenerateReferenceAudio, wordTrail, characterMatches, onTrailSelect, onOpenRelatedWord, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onRequestReferences, onContinueReferences, onShowMoreReferences, onPlayReference, onOpenReferenceInReader, onGenerateReferenceAudio, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
   const [view, setView] = useState<'dictionary' | 'insight' | 'references' | 'tutor'>('dictionary');
   const [ttsSelectorOpen, setTtsSelectorOpen] = useState(false);
   const [tutorComparison, setTutorComparison] = useState('');
   const [tutorQuestion, setTutorQuestion] = useState('');
   const [tutorCopyStatus, setTutorCopyStatus] = useState('');
+  useLayoutEffect(() => {
+    // La palabra cambió: nunca heredar Oraciones/Tutor/insight de la anterior.
+    setView('dictionary');
+    setTtsSelectorOpen(false);
+  }, [entry.hanzi]);
   const tutorFileRef = useRef<HTMLInputElement>(null);
   const meanings = useMemo(() => splitMeanings(entry.meaning, 3), [entry.meaning]);
-  const hasLexicalEntry = meanings.length > 0 && Boolean(entry.pinyin.trim());
+  const hasLexicalEntry = hasLexicalEntryValue(entry);
   const suggestions = useMemo(() => [...new Set(tutorSuggestions)].filter((word) => word && word !== entry.hanzi).slice(0, 6), [entry.hanzi, tutorSuggestions]);
   const visibleReferences = references.slice(0, referencesVisibleCount);
+  const trailStart = Math.max(0, wordTrail.length - 3);
+  const isMeaningView = view === 'dictionary' || view === 'insight';
+  const memoryGroupList = useMemo<MemoryGroup[]>(() => {
+    if (!isMeaningView || !insight) return [];
+    const map = buildWordMemoryMap({
+      word: entry.hanzi,
+      explanationZh: insight.explanationZh,
+      alternativesZh: insight.alternativesZh,
+      preferredAlternativeZh: insight.usage.preferredAlternativeZh,
+    });
+    const groups: MemoryGroup[] = [];
+    if (map.alternatives.length) {
+      groups.push({
+        kind: 'alternative',
+        chips: map.alternatives.map((word) => ({ word, saved: savedWords.has(word) })),
+      });
+    }
+    if (map.collocations.length) {
+      groups.push({
+        kind: 'collocation',
+        chips: map.collocations.map((word) => ({ word, saved: savedWords.has(word) })),
+      });
+    }
+    return groups;
+  }, [entry.hanzi, insight, isMeaningView, savedWords]);
+  const memoryAlternatives = memoryGroupList.find((group) => group.kind === 'alternative')?.chips ?? [];
+  const memoryCollocations = memoryGroupList.find((group) => group.kind === 'collocation')?.chips ?? [];
+  const memoryWords = new Set([...memoryAlternatives, ...memoryCollocations].map((chip) => chip.word));
+  const memoryCharacters = isMeaningView ? characterMatches.filter((match) => !memoryWords.has(match.word)).slice(0, 3) : [];
+  const memoryChipCount = memoryAlternatives.length + memoryCollocations.length + memoryCharacters.length;
+  // Una alternativa sola ya merece el panel; dos píldoras cualesquiera también.
+  const showMemoryPanel = memoryAlternatives.length > 0 || memoryChipCount >= 2;
 
   const toggleView = (target: typeof view) => setView((current) => current === target ? 'dictionary' : target);
   const appendComparison = (word: string) => setTutorComparison((current) => parseComparisonWords(`${current},${word}`).join(', '));
@@ -131,7 +217,12 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
         <div className="word-modal-actions">
           {view !== 'dictionary'
             ? <button type="button" onClick={() => setView('dictionary')} aria-label="Volver a los significados">‹</button>
-            : <button type="button" disabled={!hasLexicalEntry} onClick={() => setView('insight')} aria-label={hasLexicalEntry ? insight ? 'Ver información enriquecida' : 'Preparar información enriquecida' : 'Genera primero la ficha léxica'}>{insight ? 'i' : '+'}</button>}
+            : <button
+                type="button"
+                disabled={!hasLexicalEntry && !insight}
+                onClick={() => setView('insight')}
+                aria-label={insight ? 'Ver la explicación guardada' : hasLexicalEntry ? 'Preparar la explicación china' : 'Genera primero la ficha léxica'}
+              >{insight ? 'i' : '+'}</button>}
           <button
             className={view === 'references' ? 'word-references-button active' : 'word-references-button'}
             type="button"
@@ -166,6 +257,23 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
         </div>
         <button className="word-modal-close" type="button" onClick={onClose} aria-label="Cerrar detalle de palabra" autoFocus>×</button>
         <div className="word-modal-heading">
+          {wordTrail.length > 1 && (
+            <nav className="word-modal-trail" aria-label="Palabras consultadas">
+              {trailStart > 0 && <span className="word-modal-trail-sep" aria-hidden="true">… ›</span>}
+              {wordTrail.slice(trailStart).map((word, offset) => {
+                const index = trailStart + offset;
+                const current = index === wordTrail.length - 1;
+                return (
+                  <Fragment key={`${word}-${index}`}>
+                    {offset > 0 && <span className="word-modal-trail-sep" aria-hidden="true">›</span>}
+                    {current
+                      ? <span className="word-modal-trail-current" lang="zh-CN" aria-current="page">{word}</span>
+                      : <button type="button" lang="zh-CN" onClick={() => onTrailSelect(index)}>{word}</button>}
+                  </Fragment>
+                );
+              })}
+            </nav>
+          )}
           <strong id="word-modal-hanzi">{entry.hanzi}</strong>
           <span>{entry.pinyin || '—'}</span>
         </div>
@@ -173,7 +281,7 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
         <div className={`word-modal-content is-${view}`}>
           {view === 'dictionary' ? (
             hasLexicalEntry ? (
-              <div className="word-modal-meanings" style={{ '--meaning-count': meanings.length } as CSSProperties} aria-label="Significados">
+              <div className="word-modal-meanings" aria-label="Significados">
                 {meanings.map((meaning, index) => <p key={`${meaning}-${index}`}>{meaning}</p>)}
               </div>
             ) : lexicalStatus === 'loading' ? (
@@ -296,20 +404,86 @@ export function WordDetailsModal({ entry, insight, insightStatus, insightError, 
             </div>
           ) : insight ? (
             <div className="word-insight" aria-label="Información enriquecida">
-              <p className="word-insight-summary" lang="zh-CN">{insight.explanationZh}</p>
+              <p className="word-insight-summary" lang="zh-CN">{showMemoryPanel ? highlightMemoryUnits(insight.explanationZh, memoryGroupList) : insight.explanationZh}</p>
               <div className="word-insight-examples">
                 {insight.examples.map((example, index) => <p key={`${example.zh}-${index}`}><strong lang="zh-CN">{example.zh}</strong></p>)}
               </div>
               {!insight.audio ? <button className="word-tts-choice" type="button" onClick={() => setTtsSelectorOpen(true)}>Voz de palabra · {wordTtsVoice}</button> : <span className="word-tts-saved">{insight.audio.provider === 'azure-speech' ? 'Azure' : 'ElevenLabs'} · {insight.audio.voice}</span>}
               {audioStatus === 'error' && <p className="word-insight-audio-error" role="alert">{audioError}</p>}
+              {!hasLexicalEntry && (
+                <button
+                  className="word-insight-complete"
+                  type="button"
+                  disabled={lexicalStatus === 'loading'}
+                  onClick={canGenerate ? onGenerateLexical : onOpenSettings}
+                >
+                  {lexicalStatus === 'loading' ? 'Generando ficha…' : canGenerate ? 'Completar ficha léxica' : 'Abrir IA y voz'}
+                </button>
+              )}
             </div>
           ) : (
             <div className="word-insight-empty">
-              <p>{insightStatus === 'error' ? insightError : canGenerate ? 'La explicación china todavía no fue generada.' : 'Configura OpenRouter para generar la explicación china.'}</p>
-              <button type="button" onClick={canGenerate ? onGenerate : onOpenSettings}>{insightStatus === 'error' ? 'Reintentar' : canGenerate ? 'Generar explicación' : 'Abrir IA y voz'}</button>
+              <p>{insightStatus === 'error' ? insightError : !canGenerate ? 'Configura OpenRouter para generar la explicación china.' : !hasLexicalEntry ? 'Primero genera la ficha léxica: la explicación necesita pinyin y significado.' : 'La explicación china todavía no fue generada.'}</p>
+              <button
+                type="button"
+                disabled={!hasLexicalEntry && lexicalStatus === 'loading'}
+                onClick={!canGenerate ? onOpenSettings : hasLexicalEntry ? onGenerate : onGenerateLexical}
+              >
+                {!hasLexicalEntry && lexicalStatus === 'loading' ? 'Generando ficha…' : !canGenerate ? 'Abrir IA y voz' : insightStatus === 'error' && hasLexicalEntry ? 'Reintentar' : hasLexicalEntry ? 'Generar explicación' : 'Generar ficha léxica'}
+              </button>
             </div>
           )}
         </div>
+        {showMemoryPanel && (
+          <>
+            <div className="word-modal-divider word-modal-memory-divider" />
+            <div className="word-memory-map" aria-label="Formas de decirlo y palabras con el mismo carácter">
+              <div className="word-memory-chips">
+                {memoryAlternatives.map((chip) => (
+                  <button
+                    key={chip.word}
+                    className={chip.saved ? 'word-memory-chip is-saved is-link' : 'word-memory-chip is-link'}
+                    type="button"
+                    lang="zh-CN"
+                    onClick={() => onOpenRelatedWord(chip.word)}
+                    aria-label={`Abrir la tarjeta de ${chip.word}`}
+                  >
+                    {chip.word}
+                    <small aria-hidden="true">{chip.saved ? '✓' : '+'}</small>
+                  </button>
+                ))}
+                {memoryCollocations.length > 0 && (
+                  <span className="word-memory-chunks" aria-label={`Colocaciones con ${entry.hanzi}`}>
+                    {memoryCollocations.map((chip, index) => (
+                      <Fragment key={chip.word}>
+                        {index > 0 && <span className="word-memory-chunk-sep" aria-hidden="true">·</span>}
+                        <span className="word-memory-chunk" lang="zh-CN">{chip.word}</span>
+                      </Fragment>
+                    ))}
+                  </span>
+                )}
+                {memoryCharacters.length > 0 && (
+                  <span className="word-memory-char-group">
+                    <span className="word-memory-char-label" aria-hidden="true">字</span>
+                    {memoryCharacters.map((match) => (
+                      <button
+                        key={match.word}
+                        className="word-memory-chip is-character is-link"
+                        type="button"
+                        lang="zh-CN"
+                        title={`Comparte ${match.shared.join('')} con ${entry.hanzi}`}
+                        onClick={() => onOpenRelatedWord(match.word)}
+                        aria-label={`Abrir la tarjeta de ${match.word}; comparte ${match.shared.join('')} con ${entry.hanzi}`}
+                      >
+                        <span className="word-memory-text">{highlightCharacters(match.word, match.shared)}</span>
+                      </button>
+                    ))}
+                  </span>
+                )}
+              </div>
+            </div>
+          </>
+        )}
         {ttsSelectorOpen && <div className="word-tts-sheet" role="dialog" aria-modal="true" aria-label="Voz para audio de palabra">
           <div><strong>Audio de palabra</strong><button type="button" onClick={() => setTtsSelectorOpen(false)} aria-label="Cerrar">×</button></div>
           {([['auto', 'Automático', 'ElevenLabs con respaldo en Azure'], ['azure-speech', 'Azure', 'Usar únicamente la voz Azure configurada'], ['elevenlabs', 'ElevenLabs', 'Usar únicamente la voz ElevenLabs configurada']] as const).map(([value, label, detail]) => <button className={wordTtsPreference === value ? 'active' : ''} type="button" key={value} onClick={() => { onWordTtsPreferenceChange(value); setTtsSelectorOpen(false); }}><b>{label}</b><span>{detail}</span></button>)}

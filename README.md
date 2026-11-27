@@ -13,6 +13,8 @@ y herramientas de enriquecimiento bajo demanda.
 - Audio externo sin clasificar en `00 - Nuevas generaciones/Importado`.
 - Sesiones hijas en el tema de la sesión madre.
 - Diccionario local, “Mis palabras”, favoritos y repaso SRS.
+- Tarjeta de palabra con formas de decirlo y relaciones por carácter compartido.
+- Búsqueda de oraciones en caché sobre toda la biblioteca; banco contextual permanente.
 - Explicaciones contextuales guardadas localmente.
 - Backup y restauración de progreso, fichas, SRS y audio generado.
 - Copia opcional de los backups en Google Drive para restaurarlos en Android.

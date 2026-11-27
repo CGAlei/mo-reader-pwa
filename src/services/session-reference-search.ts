@@ -66,27 +66,47 @@ async function readJson(file: File, kind: string): Promise<unknown> {
   }
 }
 
+interface SessionSentencesResult {
+  sentences: SentenceUnit[];
+  cached: boolean;
+  materializeMs: number;
+  parseMs: number;
+}
+
 async function loadSentencesForSession(
   session: ReaderSession,
   currentSessionId: string | undefined,
   currentParsed: ParsedSession | null | undefined,
   signal: AbortSignal | undefined,
-): Promise<SentenceUnit[]> {
-  const transcript = await materializeLibraryFile(session.transcript);
-  const translation = session.translation ? await materializeLibraryFile(session.translation) : undefined;
-  const signature = sessionSearchSignature(transcript.file, translation?.file);
-
-  const cached = await loadSessionSentenceIndex(session.id, signature);
-  if (cached) return cached.sentences;
+): Promise<SessionSentencesResult> {
+  // Camino rápido: la caché se consulta ANTES de leer archivos. La firma de
+  // archivo solo se usa al guardar, porque leerla exigiría materializar cada
+  // transcript en cada búsqueda (muy lento en Android SAF).
+  const cached = await loadSessionSentenceIndex(session.id);
+  if (cached) return { sentences: cached.sentences, cached: true, materializeMs: 0, parseMs: 0 };
 
   if (signal?.aborted) throw new DOMException('Búsqueda cancelada.', 'AbortError');
 
   if (currentSessionId === session.id && currentParsed) {
+    const startedAt = performance.now();
+    const signature = session.transcript.file
+      ? sessionSearchSignature(session.transcript.file, session.translation?.file)
+      : 'in-memory';
     const index = createSessionSentenceIndex(session.id, signature, currentParsed.words, currentParsed.segments);
+    const parseMs = performance.now() - startedAt;
     await saveSessionSentenceIndex(index);
-    return index.sentences;
+    return { sentences: index.sentences, cached: false, materializeMs: 0, parseMs };
   }
 
+  const materializeStartedAt = performance.now();
+  const transcript = await materializeLibraryFile(session.transcript);
+  const translation = session.translation ? await materializeLibraryFile(session.translation) : undefined;
+  const materializeMs = performance.now() - materializeStartedAt;
+  const signature = sessionSearchSignature(transcript.file, translation?.file);
+
+  if (signal?.aborted) throw new DOMException('Búsqueda cancelada.', 'AbortError');
+
+  const parseStartedAt = performance.now();
   const parsed = parseSessionJson(await readJson(transcript.file, 'la transcripción'));
   if (parsed.words.length === 0) throw new Error('La sesión no contiene timestamps válidos por palabra.');
 
@@ -113,8 +133,9 @@ async function loadSentencesForSession(
   if (signal?.aborted) throw new DOMException('Búsqueda cancelada.', 'AbortError');
 
   const index = createSessionSentenceIndex(session.id, signature, words, segments);
+  const parseMs = performance.now() - parseStartedAt;
   await saveSessionSentenceIndex(index);
-  return index.sentences;
+  return { sentences: index.sentences, cached: false, materializeMs, parseMs };
 }
 
 function orderSessions(sessions: readonly ReaderSession[], currentSessionId?: string): ReaderSession[] {
@@ -149,9 +170,14 @@ export async function searchSessionsForWord(options: SearchSessionsForWordOption
   const found = new Map<string, SentenceReference>();
   const errors: ReferenceSearchError[] = [];
   const now = new Date().toISOString();
+  const startedAt = performance.now();
   let done = 0;
   let cancelled = false;
   let limitReached = false;
+  let cacheHits = 0;
+  let cacheMisses = 0;
+  let materializeMs = 0;
+  let parseMs = 0;
 
   const flush = async (batch: Map<string, SentenceReference>): Promise<void> => {
     if (batch.size === 0) return;
@@ -178,8 +204,12 @@ export async function searchSessionsForWord(options: SearchSessionsForWordOption
 
     const batch = new Map<string, SentenceReference>();
     try {
-      const sentences = await loadSentencesForSession(session, options.currentSessionId, options.currentParsed, options.signal);
-      for (const sentence of sentences) {
+      const outcome = await loadSentencesForSession(session, options.currentSessionId, options.currentParsed, options.signal);
+      if (outcome.cached) cacheHits += 1;
+      else cacheMisses += 1;
+      materializeMs += outcome.materializeMs;
+      parseMs += outcome.parseMs;
+      for (const sentence of outcome.sentences) {
         if (options.signal?.aborted) {
           cancelled = true;
           break;
@@ -235,6 +265,15 @@ export async function searchSessionsForWord(options: SearchSessionsForWordOption
   }
 
   options.onProgress?.({ phase: 'done', done, total: totalSessions, references: found.size });
+  console.info('[Mo Reader][references]', {
+    word,
+    sessions: totalSessions,
+    cacheHits,
+    cacheMisses,
+    materializeMs: Math.round(materializeMs),
+    parseMs: Math.round(parseMs),
+    totalMs: Math.round(performance.now() - startedAt),
+  });
   return {
     references: [...found.values()],
     scannedSessions: done,

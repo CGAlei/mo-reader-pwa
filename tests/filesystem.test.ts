@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filesFromDirectoryHandle, libraryFilesFromHandleReferences, libraryFilesFromPaths, materializeLibraryFile, writeGeneratedSession, type FileSystemDirectoryHandleLike, type FileSystemFileHandleLike } from '../src/services/filesystem';
+import { directoryPermissionStatus, ensureDirectoryPermission, filesFromDirectoryHandle, libraryFilesFromHandleReferences, libraryFilesFromPaths, materializeLibraryFile, requestDirectoryPermission, walkDirectoryReport, writeGeneratedSession, writeTranslationToSessionFolder, type FileSystemDirectoryHandleLike, type FileSystemFileHandleLike } from '../src/services/filesystem';
 
 describe('filesFromDirectoryHandle', () => {
   it('materializa los archivos con concurrencia limitada para que las sesiones queden listas', async () => {
@@ -103,5 +103,155 @@ describe('filesFromDirectoryHandle', () => {
     expect(directories).toContain('sessions/05 - Psicología, hábitos y vida/Sesiones derivadas/Ansiedad · D01');
     expect(written.has('sessions/05 - Psicología, hábitos y vida/Sesiones derivadas/Ansiedad · D01/Ansiedad · D01.mp3')).toBe(true);
     expect(written.has('sessions/05 - Psicología, hábitos y vida/Sesiones derivadas/Ansiedad · D01/Ansiedad · D01.json')).toBe(true);
+  });
+});
+
+describe('recorrido tolerante a fallos de Chrome', () => {
+  it('no se queda esperando si la raíz nunca responde', async () => {
+    const never = new Promise<void>(() => {});
+    const root: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'sessions',
+      async *values() { await never; },
+    };
+
+    const report = await walkDirectoryReport(root, { stepTimeoutMs: 20 });
+
+    expect(report.rootFailed).toBe(true);
+    expect(report.entries).toHaveLength(0);
+    expect(report.issues[0]?.message).toContain('no respondió');
+  });
+
+  it('omite una subcarpeta rota y conserva los demás archivos', async () => {
+    const never = new Promise<void>(() => {});
+    const file: FileSystemFileHandleLike = {
+      kind: 'file',
+      name: 'ok.json',
+      async getFile() { return new File(['{}'], 'ok.json'); },
+    };
+    const broken: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'roto',
+      async *values() { await never; },
+    };
+    const root: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'sessions',
+      async *values() { yield broken; yield file; },
+    };
+
+    const report = await walkDirectoryReport(root, { stepTimeoutMs: 20 });
+
+    expect(report.rootFailed).toBe(false);
+    expect(report.entries.map((entry) => entry.path)).toContain('sessions/ok.json');
+    expect(report.issues.some((issue) => issue.path === 'sessions/roto')).toBe(true);
+  });
+
+  it('trata un permiso que no responde como inválido y no lo espera para siempre', async () => {
+    const never = new Promise<PermissionState>(() => {});
+    const handle: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'sessions',
+      async *values() { /* vacío */ },
+      queryPermission() { return never; },
+    };
+
+    await expect(directoryPermissionStatus(handle, 20)).resolves.toBe('timeout');
+    await expect(ensureDirectoryPermission(handle, true, 'read', 20)).resolves.toBe(false);
+  });
+
+  it('mantiene el comportamiento anterior cuando el navegador no expone queryPermission', async () => {
+    const handle: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'sessions',
+      async *values() { /* vacío */ },
+    };
+
+    await expect(directoryPermissionStatus(handle, 20)).resolves.toBe('unknown');
+    await expect(ensureDirectoryPermission(handle, false, 'read', 20)).resolves.toBe(true);
+  });
+});
+
+describe('permiso solicitado desde un gesto', () => {
+  it('devuelve true cuando Chrome concede el permiso', async () => {
+    const handle: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'sessions',
+      async *values() { /* vacío */ },
+      async requestPermission() { return 'granted'; },
+    };
+
+    await expect(requestDirectoryPermission(handle, 'read', 50)).resolves.toBe(true);
+  });
+
+  it('no espera para siempre si el permiso no responde', async () => {
+    const never = new Promise<PermissionState>(() => {});
+    const handle: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'sessions',
+      async *values() { /* vacío */ },
+      requestPermission() { return never; },
+    };
+
+    await expect(requestDirectoryPermission(handle, 'read', 20)).resolves.toBe(false);
+  });
+
+  it('devuelve false si el navegador no expone requestPermission', async () => {
+    const handle: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'sessions',
+      async *values() { /* vacío */ },
+    };
+
+    await expect(requestDirectoryPermission(handle, 'read', 20)).resolves.toBe(false);
+  });
+});
+
+describe('escritura de traducción por handle directo', () => {
+  it('recorre y devuelve el handle de la carpeta de la sesión', async () => {
+    const file: FileSystemFileHandleLike = {
+      kind: 'file',
+      name: 'Sesion.json',
+      async getFile() { return new File(['{}'], 'Sesion.json'); },
+    };
+    const folder: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'Sesion',
+      async *values() { yield file; },
+    };
+    const root: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'sessions',
+      async *values() { yield folder; },
+    };
+
+    const report = await walkDirectoryReport(root);
+
+    expect(report.directories.map((entry) => entry.path)).toContain('sessions/Sesion');
+  });
+
+  it('escribe el .es.json usando la carpeta de la sesión, sin resolver la ruta desde la raíz', async () => {
+    let written = '';
+    const fileHandle: FileSystemFileHandleLike = {
+      kind: 'file',
+      name: 'Sesion.es.json',
+      async getFile() { return new File([], 'Sesion.es.json'); },
+      async createWritable() {
+        return {
+          async write(data) { written = data instanceof Blob ? await data.text() : String(data); },
+          async close() { /* vacío */ },
+        };
+      },
+    };
+    const folder: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'Sesion',
+      async *values() { /* vacío */ },
+      async getFileHandle() { return fileHandle; },
+    };
+
+    await writeTranslationToSessionFolder(folder, 'Sesion', new Blob(['{"segments":[]}']));
+
+    expect(written).toBe('{"segments":[]}');
   });
 });

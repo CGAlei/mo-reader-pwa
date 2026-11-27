@@ -79,6 +79,10 @@ const RESPONSE_SCHEMA = {
     frequency: { type: 'string', enum: [...FREQUENCIES] },
     memorize: { type: 'boolean' },
     preferredAlternativeZh: { type: ['string', 'null'] },
+    alternativesZh: {
+      type: 'array', minItems: 0, maxItems: 3,
+      items: { type: 'string', description: '真正可以替换目标词的现代汉语表达，简体中文，不带标点、拼音或上下文；不要包含目标词本身。没有自然替代时返回空数组。' },
+    },
     examples: {
       type: 'array', minItems: 2, maxItems: 2,
       items: {
@@ -89,11 +93,11 @@ const RESPONSE_SCHEMA = {
     },
     linguistics: LINGUISTICS_SCHEMA,
   },
-  required: ['explanationZh', 'frequency', 'memorize', 'preferredAlternativeZh', 'examples', 'linguistics'],
+  required: ['explanationZh', 'frequency', 'memorize', 'preferredAlternativeZh', 'alternativesZh', 'examples', 'linguistics'],
 } as const;
 
 function buildPrompt(entry: DictionaryEntry, context: string): string {
-  return `你是一位为成年学习者讲解现代汉语词汇的老师。请分析“${entry.hanzi}”（拼音：${entry.pinyin}；词典义：${entry.meaning}）。语境：${context || '无额外语境'}。\n\nexplanationZh 必须是一个自然、像真人老师口头讲解的中文段落，35到120个汉字，不要标题、列表、换行、西班牙语或拼音。段落中自然地说明核心含义、日常使用情况、语域、是否值得记忆；如果有更常用的近义表达，也自然地说明。不要编造词源或文化背景。\n\nexamples 必须是两个简短、自然、日常的中文例句，每句不超过24个汉字，并提供准确拼音。linguistics.partOfSpeech 最多选择三个准确词类；semanticTags 用一到三个简短的西班牙语主题；relatedWords 最多给五个真正有助于学习的现代汉语词，并标明同义词、反义词、更常用替代词或常见搭配。不要把目标词本身列为相关词。只返回符合 schema 的 JSON。`;
+  return `你是一位为成年学习者讲解现代汉语词汇的老师。请分析“${entry.hanzi}”（拼音：${entry.pinyin}；词典义：${entry.meaning}）。语境：${context || '无额外语境'}。\n\nexplanationZh 必须是一个自然、像真人老师口头讲解的中文段落，35到120个汉字，不要标题、列表、换行、西班牙语或拼音。段落中自然地说明核心含义、日常使用情况、语域、是否值得记忆；如果有更常用的近义表达，也自然地说明。不要编造词源或文化背景。\n\nalternativesZh 用简体中文列出 0 到 3 个真正可以替换该词的表达，不要包含目标词本身，不带标点、拼音或上下文；没有自然替代时返回空数组。\n\nexplanationZh 里请把 alternativesZh 中的表达，以及一到两个常见搭配，用「」括起来；括号内必须是完整的词或短语，不要把整句或上下文括进去。\n\nexamples 必须是两个简短、自然、日常的中文例句，每句不超过24个汉字，并提供准确拼音。linguistics.partOfSpeech 最多选择三个准确词类；semanticTags 用一到三个简短的西班牙语主题；relatedWords 最多给五个真正有助于学习的现代汉语词，并标明同义词、反义词、更常用替代词或常见搭配。不要把目标词本身列为相关词。只返回符合 schema 的 JSON。`;
 }
 
 export function parseLinguistics(raw: unknown, model: string, usage: unknown, targetWord = ''): WordLinguistics {
@@ -135,6 +139,12 @@ function parseInsight(raw: unknown, entry: DictionaryEntry, model: string, usage
     if (!zh || !pinyin || zh.length > 30 || !/[\u3400-\u9fff]/.test(zh)) throw new Error('Un ejemplo no cumple el formato chino.');
     return { zh, pinyin };
   }) as [{ zh: string; pinyin: string }, { zh: string; pinyin: string }];
+  const alternativesZh = Array.isArray(raw.alternativesZh)
+    ? [...new Set(raw.alternativesZh
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter((item) => item && item !== entry.hanzi))].slice(0, 3)
+    : [];
   const usageRecord = isRecord(usage) ? usage : {};
   return {
     version: WORD_INSIGHT_VERSION,
@@ -142,6 +152,7 @@ function parseInsight(raw: unknown, entry: DictionaryEntry, model: string, usage
     pinyin: entry.pinyin,
     explanationZh,
     examples: parsedExamples,
+    alternativesZh,
     usage: {
       frequency: frequency as WordInsight['usage']['frequency'],
       memorize: raw.memorize,
@@ -149,7 +160,7 @@ function parseInsight(raw: unknown, entry: DictionaryEntry, model: string, usage
     },
     linguistics: parseLinguistics(raw.linguistics, model, usage, entry.hanzi),
     generation: {
-      provider: 'openrouter', model, promptVersion: 3, generatedAt: new Date().toISOString(),
+      provider: 'openrouter', model, promptVersion: 4, generatedAt: new Date().toISOString(),
       inputTokens: typeof usageRecord.prompt_tokens === 'number' ? usageRecord.prompt_tokens : undefined,
       outputTokens: typeof usageRecord.completion_tokens === 'number' ? usageRecord.completion_tokens : undefined,
       costUsd: typeof usageRecord.cost === 'number' ? usageRecord.cost : undefined,

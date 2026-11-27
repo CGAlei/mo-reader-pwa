@@ -10,6 +10,23 @@ La PWA usa File System Access API cuando está disponible. Guarda el handle y un
 índice ligero de rutas en IndexedDB. El escáner empareja audio y JSON por nombre
 base; el audio se abre solo al seleccionar una sesión.
 
+La biblioteca se recuerda como catálogo de rutas (sin handles) para poder abrirse
+sin recorrer la carpeta. El recorrido completo queda para elegir biblioteca,
+“Releer carpeta actual” o reconectar. El árbol, el breadcrumb y la búsqueda por
+nombre se construyen desde el catálogo.
+
+La tarjeta de palabra combina tres capas puras en `src/domain/`:
+`word-memory-map` (formas de decirlo desde la explicación china),
+`character-relations` (palabras que comparten un hanzi) y `word-modal-stack`
+(rastro de navegación entre palabras). No escriben datos: solo leen y navegan.
+
+Las oraciones de contexto viven en dos estructuras separadas:
+`wordReferences` es el **banco permanente** (va al backup con sus TTS);
+`sessionSentenceIndex` es una **caché descartable** por sesión. La búsqueda
+consulta la caché antes de materializar archivos y la invalida al releer la
+biblioteca o al cambiar una traducción. Detalle y trade-offs:
+[REFERENCE_SEARCH.md](REFERENCE_SEARCH.md).
+
 Base de conocimiento operativa (OAuth de Google Drive, errores, subida y
 lanzador de Omarchy): [AI_KNOWLEDGE_BASE.md](AI_KNOWLEDGE_BASE.md).
 

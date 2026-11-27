@@ -23,5 +23,10 @@ Respuestas.txt
 STATUS.md
 IMPLEMENTATION_PLAN.md
 *_PLAN.md
+PLAN_*.md
+HISTORIAL_Y_REINICIO.md
 PLAN_TUTOR_IA.md
 PERFORMANCE_BASELINE.md
+
+# Credenciales locales de Google (nunca subir)
+google/

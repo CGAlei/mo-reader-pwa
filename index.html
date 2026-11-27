@@ -8,9 +8,52 @@
     <link rel="icon" href="/icons/mo-reader.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icons/mo-reader-192.png" />
     <title>Mo Reader</title>
+    <style>
+      html, body { margin: 0; min-height: 100%; background: #0d0f12; }
+      #boot {
+        display: grid;
+        min-height: 100dvh;
+        place-items: center;
+        padding: 24px;
+        box-sizing: border-box;
+        background: #0d0f12;
+        color: #e9e5dc;
+        font: 500 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        text-align: center;
+      }
+      #boot strong { display: block; margin-bottom: 6px; color: #b9d6bd; font-size: 18px; }
+      #boot button {
+        min-height: 44px;
+        margin-top: 16px;
+        padding: 0 18px;
+        border: 0;
+        border-radius: 12px;
+        background: #b9d6bd;
+        color: #162019;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot">
+        <div>
+          <strong>Mo Reader</strong>
+          Cargando la aplicación…
+        </div>
+      </div>
+    </div>
+    <script>
+      window.setTimeout(function () {
+        var root = document.getElementById('root');
+        if (!root || root.querySelector('.app-shell')) return;
+        root.innerHTML = '<div id="boot"><div><strong>Mo Reader no terminó de cargar</strong>' +
+          'La aplicación sigue intentando iniciar. Revisá que el servidor local esté encendido y volvé a intentar.' +
+          '<br><button onclick="window.location.reload()">Reintentar</button></div></div>';
+      }, 15000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
