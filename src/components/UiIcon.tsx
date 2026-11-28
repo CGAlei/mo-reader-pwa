@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 
 interface UiIconProps {
-  name: 'menu' | 'select' | 'export' | 'collection' | 'order' | 'quantity' | 'visibility' | 'type' | 'explanation' | 'settings' | 'audio-generate' | 'play' | 'pause' | 'replay' | 'trash' | 'loading' | 'collocations' | 'references' | 'layers' | 'tutor' | 'mission';
+  name: 'menu' | 'select' | 'export' | 'collection' | 'order' | 'quantity' | 'visibility' | 'type' | 'explanation' | 'settings' | 'audio-generate' | 'play' | 'pause' | 'replay' | 'trash' | 'loading' | 'collocations' | 'references' | 'layers' | 'tutor' | 'mission' | 'chevron';
 }
 
 const paths: Record<UiIconProps['name'], ReactNode> = {
   menu: <><path d="M4 6h16M4 12h16M4 18h16"/></>,
+  chevron: <path d="m6 9 6 6 6-6"/>,
   select: <><path d="M5 8V5h3M16 5h3v3M19 16v3h-3M8 19H5v-3"/><path d="m9 9 8 3-3 1.5 2 4-2 1-2-4-3 2V9Z"/></>,
   export: <><path d="M12 15V4m-4 4 4-4 4 4"/><path d="M5 14v5h14v-5"/></>,
   collection: <><path d="M4 7h16M6 12h12M8 17h8"/><path d="M3 4h18v16H3z" opacity=".25"/></>,

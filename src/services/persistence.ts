@@ -1,4 +1,5 @@
 import { markBackupDirty } from './backup-status';
+import { exportFavoriteSessions, restoreFavoriteSessions, type FavoriteSessionStore } from './favorite-sessions';
 
 export interface StoredProgress {
   currentTime: number;
@@ -32,6 +33,7 @@ export interface ReaderStateBackup {
   progress: Record<string, StoredProgress>;
   preferences: Partial<ReaderPreferences>;
   lastSessionId: string | null;
+  favoriteSessions?: FavoriteSessionStore;
 }
 
 function readRecord<T>(key: string): Record<string, T> {
@@ -91,7 +93,7 @@ export function savePreferences(preferences: ReaderPreferences): void {
 export function exportReaderState(): ReaderStateBackup {
   let preferences: Partial<ReaderPreferences> = {};
   try { preferences = JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? '{}') as Partial<ReaderPreferences>; } catch { /* Se exportan las demás secciones. */ }
-  return { progress: getAllProgress(), preferences, lastSessionId: getLastSessionId() };
+  return { progress: getAllProgress(), preferences, lastSessionId: getLastSessionId(), favoriteSessions: exportFavoriteSessions() };
 }
 
 export function restoreReaderState(state: ReaderStateBackup): void {
@@ -103,4 +105,5 @@ export function restoreReaderState(state: ReaderStateBackup): void {
   localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
   localStorage.setItem(PREFERENCES_KEY, JSON.stringify(state.preferences));
   if (state.lastSessionId) localStorage.setItem(LAST_SESSION_KEY, state.lastSessionId);
+  if (state.favoriteSessions) restoreFavoriteSessions(state.favoriteSessions);
 }

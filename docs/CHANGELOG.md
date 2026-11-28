@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-11-27 · Barra lateral: modos de biblioteca, favoritos y acciones plegables
+
+Base anterior: `ace37bc` (`feat: tarjeta de palabra, concordancia de caracteres y búsqueda en caché`).
+
+### Biblioteca
+
+- Selector de tres modos: **Árbol**, **Recientes** y **Favoritos**, con contador en los dos últimos.
+- La búsqueda «autor o sesión» se comparte entre los tres modos y se limpia al cambiar de modo.
+- Las carpetas de primer nivel se presentan como autores: fila destacada, contador y rama con guía lateral.
+- Las sesiones derivadas muestran la insignia `衍生`, se marcan con un borde de acento y el sufijo se oculta del título visible (`session-display`).
+- Lista plana para Recientes y Favoritos, con la categoría como subtítulo.
+- Estrella de favorito en cada fila y en la barra superior, con `aria-pressed` y etiquetas accesibles.
+- Los cuatro botones inferiores viven ahora en un acordeón **plegado por defecto** («Acciones de la biblioteca»), con línea, flecha y `aria-expanded`/`aria-controls`, para no tapar la lista cuando hay pocas sesiones.
+
+### Favoritos de sesión
+
+- `favorite-sessions` guarda `{ [sessionId]: addedAt }` en `localStorage` (`mo-reader-pwa:favorite-sessions:v1`), valida fechas y descarta registros dañados.
+- Evento `mo-reader:favorite-sessions-changed` para sincronizar la interfaz.
+- `readerState.favoriteSessions` se exporta con el estado del lector y se restaura **fusionando**: no pierde los favoritos existentes y conserva la fecha más reciente.
+- `BACKUP_VERSION` sigue en **16**: el campo es opcional y los backups anteriores restauran sin cambios.
+
+### Pruebas
+
+- **63 archivos / 355 tests**, typecheck y build limpios.
+- Nuevos tests: `session-display`, `favorite-sessions` y persistencia de favoritos en el estado del lector.
+
+### Observaciones de uso (prueba de 2 horas)
+
+- Pendiente: botón **Colapsar todo** en el modo Árbol para cerrar todas las ramas de una vez, sin ir carpeta por carpeta.
+- El acordeón de acciones resuelve el ruido visual cuando una carpeta tiene una sola sesión; el modo elegido no se recuerda entre recargas.
+- En pantallas estrechas la estrella de la barra superior se oculta; la de cada fila sigue disponible.
+
+### Limitaciones conocidas
+
+- El modo de biblioteca (Árbol/Recientes/Favoritos) vuelve a Árbol al recargar.
+- La insignia usa el término chino `衍生` aunque el resto de la interfaz esté en español.
+- La búsqueda también encuentra por ruta, aunque el texto visible hable de «autor».
+
+### Reversión
+
+El cambio se puede revertir con `git revert <sha>`. No hay migración de esquema ni de backup: los favoritos son un campo opcional del estado del lector y la clave de `localStorage` puede descartarse sin afectar la lectura.
+
 ## 2026-11-27 · Tarjeta de palabra, concordancia de caracteres y búsqueda de oraciones en caché
 
 Base anterior: `2364da1` (`feat: filtro Con oraciones en Mis palabras`).

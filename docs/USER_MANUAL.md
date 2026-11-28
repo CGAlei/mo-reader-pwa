@@ -10,7 +10,23 @@ archivos fuera de la aplicación.
 Dentro de cada tema se muestran:
 
 - **Importadas**: sesiones originales y audios externos.
-- **Sesiones derivadas**: versiones creadas desde otra sesión.
+- **Sesiones derivadas**: versiones creadas desde otra sesión, con la insignia
+  `衍生`.
+
+La barra lateral tiene tres modos:
+
+- **Árbol**: autores y carpetas, con la última carpeta recordada.
+- **Recientes**: últimas sesiones abiertas en una lista plana.
+- **Favoritos**: sesiones marcadas con la estrella `☆`.
+
+La estrella de cada fila (y la de la barra superior) marca o desmarca una
+sesión. Los favoritos se guardan en este dispositivo y viajan en el backup. El
+buscador encuentra autores y sesiones en los tres modos.
+
+Los cuatro botones de mantenimiento —crear desde audio existente, releer
+carpeta actual, elegir biblioteca o tema y reiniciar conexión— están plegados
+bajo **Acciones de la biblioteca**. Toca la línea con la flecha para
+desplegarlos.
 
 ## Lectura y palabras
 

@@ -57,7 +57,8 @@ canonical_files:
   (ZIP temporal). Todo es **por origen**; cambiar host o puerto crea una base
   vacía.
 - **Backup**: ZIP generado en streaming con `fflate` (`src/services/backup-archive.ts`),
-  manifiesto JSON + audios. Esquema actual: **v16**.
+  manifiesto JSON + audios. Esquema actual: **v16**. `readerState` incluye
+  progreso, preferencias, última sesión y `favoriteSessions` (opcional).
 - **Restauración**: `restoreEnrichmentBackup(file)` valida el manifiesto y
   **fusiona** con lo local; gana el dato más reciente. No es un reemplazo ciego.
 - **Nube (opcional)**: el ZIP se sube a **Mi unidad → Mo Reader** con OAuth
@@ -74,6 +75,8 @@ canonical_files:
 | `src/services/async.ts` | `withTimeout` para que ninguna API del navegador bloquee la app. |
 | `src/services/library-catalog.ts` | Catálogo recordado de sesiones y rutas (sin handles) para abrir la biblioteca sin recorrerla. |
 | `src/services/library-navigation.ts` | Memoria local de la última carpeta y las ramas expandidas del árbol. |
+| `src/services/favorite-sessions.ts` | Favoritos de sesión en `localStorage`, evento de cambio y fusión al restaurar. |
+| `src/domain/session-display.ts` | Detecta y oculta el sufijo `衍生` de las sesiones derivadas. |
 | `src/domain/library-tree.ts` | Árbol de carpetas, breadcrumbs y búsqueda recursiva por nombre. |
 | `src/services/filesystem.ts` | Recorrido tolerante de carpetas, handles directos y timeouts de File System Access. |
 | `src/services/enrichment-backup.ts` | `createEnrichmentBackup`, `restoreEnrichmentBackup`, `verifyEnrichmentBackup`, manifiesto y fusión. |
@@ -99,6 +102,7 @@ canonical_files:
 
 | Clave | Contenido |
 |---|---|
+| `mo-reader-pwa:favorite-sessions:v1` | `{ [sessionId]: addedAt }` con las sesiones marcadas con ★; va en `readerState.favoriteSessions`. |
 | `mo-reader-pwa:drive-settings:v1` | `{ clientId, clientSecret, deviceName, autoUpload }` |
 | `mo-reader-pwa:drive-tokens:v1` | `{ accessToken, accessTokenExpiresAt, refreshToken, folderId }` |
 | `mo-reader-pwa:drive-pending:v1` | `{ clientId, clientSecret, verifier, state, redirectUri, createdAt }` |

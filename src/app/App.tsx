@@ -49,6 +49,7 @@ import { configureMediaSession, updateMediaPosition } from '../services/media-se
 import { getLastSessionId, getProgress, loadPreferences, saveLastSessionId, savePreferences, saveProgress } from '../services/persistence';
 import { getBackupStatus, type BackupStatus } from '../services/backup-status';
 import { getLibraryId, getRecentSessions, saveRecentSession } from '../services/recent-sessions';
+import { FAVORITE_SESSIONS_CHANGED_EVENT, getFavoriteSessions, toggleSessionFavorite, type FavoriteSessionStore } from '../services/favorite-sessions';
 import { loadContextualAudio, loadContextualExplanation, loadInsightAudio, loadWordInsight, recordContextualActivity, saveContextualAudio, saveContextualExplanation, saveInsightAudio, saveWordInsight } from '../services/enrichment-storage';
 import { deleteWordCollocations, loadAllCollocationSets, loadCollocationAudio, loadCollocationAudioKeys, recordCollocationPlayed } from '../services/collocations-storage';
 import { deleteTutorExplanationsForWord, loadAllTutorExplanations, loadTutorAudio, loadTutorAudioKeys, saveTutorAudio, saveTutorExplanation } from '../services/tutor-storage';
@@ -68,6 +69,7 @@ import { clearSessionTranslationJob, getSessionTranslationJobProgress, translate
 import { deleteSessionTranslation, loadSessionTranslation, saveSessionTranslation } from '../services/session-translations-storage';
 import { createSessionSentenceIndex, saveSessionSentenceIndex, sessionSearchSignature, clearSessionSentenceIndexes } from '../services/session-sentence-index';
 import { sortReferencesForWord } from '../domain/reference-display';
+import { isDerivedSessionName, sessionDisplayName } from '../domain/session-display';
 import { referenceSearchWarning } from '../domain/reference-policy';
 import { PLAYBACK_SPEEDS, normalizePlaybackSpeed } from '../domain/playback';
 import { mergeReferenceLists, type SentenceReference } from '../domain/word-references';
@@ -325,6 +327,9 @@ export function App() {
   const [libraryNotice, setLibraryNotice] = useState('');
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [libraryMode, setLibraryMode] = useState<'tree' | 'recent' | 'favorites'>('tree');
+  const [libraryToolsOpen, setLibraryToolsOpen] = useState(false);
+  const [favoriteSessions, setFavoriteSessions] = useState<FavoriteSessionStore>(() => getFavoriteSessions());
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -490,6 +495,26 @@ export function App() {
   const recentSessions = useMemo(() => {
     return getRecentSessions(libraryIdRef.current, sessions);
   }, [sessions, libraryOpen]);
+
+  const favoriteSessionIds = useMemo(() => new Set(Object.keys(favoriteSessions)), [favoriteSessions]);
+  const favoriteSessionList = useMemo(() => (
+    sessions
+      .filter((session) => Boolean(favoriteSessions[session.id]))
+      .sort((left, right) => {
+        const byDate = (favoriteSessions[right.id] ?? '').localeCompare(favoriteSessions[left.id] ?? '');
+        return byDate || left.name.localeCompare(right.name, 'es', { sensitivity: 'base' });
+      })
+  ), [favoriteSessions, sessions]);
+
+  const toggleSessionFavoriteState = useCallback((sessionId: string) => {
+    setFavoriteSessions(toggleSessionFavorite(sessionId));
+  }, []);
+
+  useEffect(() => {
+    const syncFavorites = () => setFavoriteSessions(getFavoriteSessions());
+    window.addEventListener(FAVORITE_SESSIONS_CHANGED_EVENT, syncFavorites);
+    return () => window.removeEventListener(FAVORITE_SESSIONS_CHANGED_EVENT, syncFavorites);
+  }, []);
 
   const stopAnimation = useCallback(() => {
     if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
@@ -3118,19 +3143,40 @@ export function App() {
   function renderLibrarySession(session: ReaderSession, depth: number, pathLabel = '') {
     const progress = getProgress(session.id);
     const percent = progress?.duration ? Math.round(progress.currentTime / progress.duration * 100) : 0;
+    const derived = isDerivedSessionName(session.name);
+    const favorite = favoriteSessionIds.has(session.id);
+    const displayName = sessionDisplayName(session.name);
     return (
-      <button
-        className={`session-row tree-session${activeSession?.id === session.id ? ' active' : ''}`}
+      <div
+        className={`session-row tree-session${activeSession?.id === session.id ? ' active' : ''}${derived ? ' is-derived' : ''}`}
         key={session.id}
-        style={{ paddingLeft: `${20 + depth * 14}px` }}
-        onClick={() => { setQuery(''); openLibrarySession(session); }}
+        style={{ paddingLeft: `${depth * 14}px` }}
       >
-        <span className="session-main">
-          <strong>{session.name}</strong>
-          <small>{pathLabel ? `${pathLabel} · ` : ''}{session.translation ? 'ES disponible' : 'Sin traducción'}</small>
-        </span>
-        <span className="progress-label">{progress?.completed ? '✓' : `${percent}%`}</span>
-      </button>
+        <button
+          className="session-open"
+          onClick={() => { setQuery(''); openLibrarySession(session); }}
+        >
+          <span className="session-main">
+            <span className="session-title-line">
+              <strong>{displayName}</strong>
+              {derived && <span className="session-badge">衍生</span>}
+            </span>
+            <small>{pathLabel ? `${pathLabel} · ` : ''}{session.translation ? 'ES disponible' : 'Sin traducción'}</small>
+          </span>
+          <span className="progress-label">{progress?.completed ? '✓' : `${percent}%`}</span>
+        </button>
+        <button
+          className={`session-favorite${favorite ? ' active' : ''}`}
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            toggleSessionFavoriteState(session.id);
+          }}
+          aria-label={favorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+          aria-pressed={favorite}
+          title={favorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+        >{favorite ? '★' : '☆'}</button>
+      </div>
     );
   }
 
@@ -3138,7 +3184,7 @@ export function App() {
     const expanded = expandedFolders.has(folder.path);
     const hasChildren = folder.folders.length > 0 || folder.sessions.length > 0;
     return (
-      <div className="tree-folder" key={folder.path}>
+      <div className={`tree-folder${depth === 0 ? ' tree-author' : ''}`} key={folder.path}>
         <div className="tree-folder-row" style={{ paddingLeft: `${depth * 14}px` }}>
           {hasChildren ? (
             <button
@@ -3196,6 +3242,14 @@ export function App() {
           <h1>{activeSession?.name ?? 'Lector karaoke'}</h1>
         </div>
         <div className="topbar-actions">
+          <button
+            className={`icon-button favorite-toggle${activeSession && favoriteSessionIds.has(activeSession.id) ? ' active' : ''}`}
+            onClick={() => activeSession && toggleSessionFavoriteState(activeSession.id)}
+            disabled={!activeSession}
+            aria-label={activeSession && favoriteSessionIds.has(activeSession.id) ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+            aria-pressed={Boolean(activeSession && favoriteSessionIds.has(activeSession.id))}
+            title={activeSession && favoriteSessionIds.has(activeSession.id) ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+          >{activeSession && favoriteSessionIds.has(activeSession.id) ? '★' : '☆'}</button>
           <button className={`icon-button icon-with-svg excerpt-mode-button${excerptSelectionMode ? ' active' : ''}`} onClick={excerptSelectionMode ? cancelExcerptSelection : beginExcerptSelection} disabled={!parsed} aria-label={excerptSelectionMode ? 'Cancelar selección de texto' : 'Seleccionar texto'} title={excerptSelectionMode ? 'Cancelar selección' : 'Seleccionar texto'}><UiIcon name="select"/></button>
           <button className="icon-button icon-with-svg" onClick={() => setSessionExportOpen(true)} disabled={!activeSession || !parsed} aria-label="Exportar sesión"><UiIcon name="export"/></button>
           <button className="icon-button icon-with-svg" onClick={openReview} aria-label="Abrir repaso"><UiIcon name="replay"/></button>
@@ -3246,17 +3300,24 @@ export function App() {
               </div>
             ) : (
               <>
-                {recentSessions.length > 0 && !query.trim() && (
-                  <section className="recent-section">
-                    <p className="section-label">ÚLTIMAS SESIONES</p>
-                    {recentSessions.map((session) => (
-                      <button className="recent-row" key={session.id} onClick={() => openLibrarySession(session)}>
-                        <span>{session.name}</span><small>{getSessionLibraryLocation(session).topic} · {getSessionLibraryLocation(session).collection === IMPORTED_COLLECTION ? 'Importada' : 'Derivada'}</small>
-                      </button>
-                    ))}
-                  </section>
-                )}
-                <input className="search-input" type="search" placeholder="Buscar carpeta o sesión…" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+                <div className="library-modes" role="group" aria-label="Vista de la biblioteca">
+                  <button
+                    className={`library-mode${libraryMode === 'tree' ? ' active' : ''}`}
+                    onClick={() => { setLibraryMode('tree'); setQuery(''); }}
+                    aria-pressed={libraryMode === 'tree'}
+                  >Árbol</button>
+                  <button
+                    className={`library-mode${libraryMode === 'recent' ? ' active' : ''}`}
+                    onClick={() => { setLibraryMode('recent'); setQuery(''); }}
+                    aria-pressed={libraryMode === 'recent'}
+                  >Recientes{recentSessions.length ? <span>{recentSessions.length}</span> : null}</button>
+                  <button
+                    className={`library-mode${libraryMode === 'favorites' ? ' active' : ''}`}
+                    onClick={() => { setLibraryMode('favorites'); setQuery(''); }}
+                    aria-pressed={libraryMode === 'favorites'}
+                  ><span className="mode-star" aria-hidden="true">★</span> Favoritos{favoriteSessionList.length ? <span>{favoriteSessionList.length}</span> : null}</button>
+                </div>
+                <input className="search-input" type="search" placeholder="Buscar autor o sesión…" value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
                 {query.trim() ? (
                   <div className="library-search-results">
                     {searchResults && (searchResults.folders.length > 0 || searchResults.sessions.length > 0) ? (
@@ -3270,7 +3331,19 @@ export function App() {
                         {searchResults.sessions.map(({ folder, session }) => renderLibrarySession(session, 0, folder.path))}
                       </>
                     ) : (
-                      <p className="library-search-empty">No se encontraron carpetas ni sesiones.</p>
+                      <p className="library-search-empty">No se encontraron autores ni sesiones.</p>
+                    )}
+                  </div>
+                ) : libraryMode === 'recent' ? (
+                  <div className="library-flat-list">
+                    {recentSessions.length ? recentSessions.map((session) => renderLibrarySession(session, 0, session.category)) : (
+                      <p className="library-tree-empty">Todavía no abriste ninguna sesión.</p>
+                    )}
+                  </div>
+                ) : libraryMode === 'favorites' ? (
+                  <div className="library-flat-list">
+                    {favoriteSessionList.length ? favoriteSessionList.map((session) => renderLibrarySession(session, 0, session.category)) : (
+                      <p className="library-tree-empty">Todavía no marcaste sesiones con ★.<br />Tocá la estrella de una sesión para verla acá.</p>
                     )}
                   </div>
                 ) : (
@@ -3298,7 +3371,28 @@ export function App() {
                 )}
               </>
             )}
-            {sessions.length > 0 && <div className="library-actions"><button className="library-refresh" onClick={() => setUploadedAudioOpen(true)}>Crear desde audio existente</button><button className="library-refresh" onClick={() => void refreshCurrentDirectory()}>Releer carpeta actual</button><button className="library-refresh" onClick={() => void chooseDirectory()}>Elegir biblioteca o tema</button><button className="library-refresh library-reset" onClick={() => void resetLibraryConnection()}>Reiniciar conexión de biblioteca</button></div>}
+            {sessions.length > 0 && (
+              <div className="library-tools">
+                <button
+                  className="library-tools-toggle"
+                  type="button"
+                  onClick={() => setLibraryToolsOpen((open) => !open)}
+                  aria-expanded={libraryToolsOpen}
+                  aria-controls="library-tools-panel"
+                  title={libraryToolsOpen ? 'Ocultar acciones de la biblioteca' : 'Mostrar acciones de la biblioteca'}
+                >
+                  <span className="library-tools-rule" aria-hidden="true" />
+                  <span className="library-tools-label">Acciones de la biblioteca<UiIcon name="chevron"/></span>
+                  <span className="library-tools-rule" aria-hidden="true" />
+                </button>
+                <div className="library-actions" id="library-tools-panel" hidden={!libraryToolsOpen}>
+                  <button className="library-refresh" onClick={() => setUploadedAudioOpen(true)}>Crear desde audio existente</button>
+                  <button className="library-refresh" onClick={() => void refreshCurrentDirectory()}>Releer carpeta actual</button>
+                  <button className="library-refresh" onClick={() => void chooseDirectory()}>Elegir biblioteca o tema</button>
+                  <button className="library-refresh library-reset" onClick={() => void resetLibraryConnection()}>Reiniciar conexión de biblioteca</button>
+                </div>
+              </div>
+            )}
           </aside>
         </div>
       )}

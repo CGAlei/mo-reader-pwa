@@ -3,6 +3,9 @@
 ## Funciones
 
 - índice recursivo de bibliotecas;
+- barra lateral con modos Árbol, Recientes y Favoritos;
+- favoritos de sesión persistentes, incluidos en el backup;
+- acciones de biblioteca plegables para reducir el ruido visual;
 - MP3, M4A y WAV;
 - karaoke por palabra y segmentos;
 - subtítulos `.es.json`;

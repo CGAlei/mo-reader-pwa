@@ -7,6 +7,7 @@ y herramientas de enriquecimiento bajo demanda.
 ## Primera versión
 
 - Biblioteca local por temas y sesiones recientes.
+- Barra lateral con modos Árbol, Recientes y Favoritos, y acciones plegables.
 - Audio `.mp3`, `.m4a` y `.wav` con karaoke sincronizado.
 - Subtítulos españoles opcionales mediante `.es.json`.
 - Estructura temática `Importado` / `Sesiones derivadas`.

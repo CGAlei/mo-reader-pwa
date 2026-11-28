@@ -15,6 +15,13 @@ sin recorrer la carpeta. El recorrido completo queda para elegir biblioteca,
 “Releer carpeta actual” o reconectar. El árbol, el breadcrumb y la búsqueda por
 nombre se construyen desde el catálogo.
 
+La barra lateral ofrece tres vistas sobre ese catálogo: **árbol**, **recientes**
+y **favoritos**. Los favoritos de sesión viven en `localStorage`
+(`favorite-sessions.ts`) como `{ sessionId: fecha }`; `exportReaderState` los
+incluye como campo opcional y la restauración **fusiona** sin perder datos.
+`session-display.ts` normaliza el sufijo `衍生` de las sesiones derivadas. Las
+acciones de mantenimiento se pliegan en un acordeón cerrado por defecto.
+
 La tarjeta de palabra combina tres capas puras en `src/domain/`:
 `word-memory-map` (formas de decirlo desde la explicación china),
 `character-relations` (palabras que comparten un hanzi) y `word-modal-stack`
