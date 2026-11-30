@@ -6,6 +6,7 @@ import { ListeningScreen } from '../components/ListeningScreen';
 import { UiIcon } from '../components/UiIcon';
 import { PlaybackTimeline } from '../components/PlaybackTimeline';
 import { KaraokePerformanceMonitor } from '../components/KaraokePerformanceMonitor';
+import { ReaderHud, setHudEntry } from '../components/ReaderHud';
 import { ContextualExplanationScreen } from '../components/ContextualExplanationScreen';
 import { InteractScreen } from '../components/InteractScreen';
 
@@ -23,7 +24,7 @@ import type { ContextualExplanation } from '../domain/contextual-explanation';
 import { CONTEXTUAL_AUDIO_VERSION, contextualAudioIsUsable, contextualAudioSignature, contextualAudioText, contextualExplanationKey, type ContextualAudioRecord } from '../domain/contextual-audio';
 import { parseDictionaryText } from '../domain/dictionary-parser';
 import { lexicalEntryToDictionary } from '../domain/lexicon';
-import { buildHudTimeline, findHudEntry, firstMeanings, type HudTimelineEntry } from '../domain/hud';
+import { buildHudTimeline, findHudEntry, type HudTimelineEntry } from '../domain/hud';
 import { hasLexicalEntry as hasLexicalEntryValue } from '../domain/dictionary-entry';
 import { scanLibraryFiles } from '../domain/library-scanner';
 import { buildLibraryTree, collectLibraryFolderPaths, findLibraryFolder, inferLibraryRootName, libraryBreadcrumbs, nearestExistingFolderPath, searchLibraryTree, type LibraryTreeFolder } from '../domain/library-tree';
@@ -245,6 +246,10 @@ function catalogToSessions(
 
 export function App() {
   const initialPreferences = useMemo(() => loadPreferences(DEFAULT_PREFERENCES), []);
+  const toneMarks = useMemo(
+    () => (new URLSearchParams(window.location.search).get('tone-marks') === 'glyph' ? 'glyph' : 'svg'),
+    [],
+  );
   const initialAiSettings = useMemo(() => loadAiSettings(), []);
   const initialSrsSettings = useMemo(() => loadSrsSettings(), []);
   const initialCatalog = useMemo(() => loadLibraryCatalogSync(), []);
@@ -255,7 +260,6 @@ export function App() {
   const animationRef = useRef<number | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const sleepTimerRef = useRef<number | null>(null);
-  const hudTransitionRef = useRef<number | null>(null);
   const tapTimerRef = useRef<number | null>(null);
   const pressGestureRef = useRef<{ pointerId: number; index: number; startX: number; startY: number; timer: number } | null>(null);
   const suppressedClickRef = useRef<{ index: number; until: number } | null>(null);
@@ -293,7 +297,6 @@ export function App() {
   const subtitleSizeRef = useRef<HTMLDivElement | null>(null);
   const subtitleSizeTimerRef = useRef<number | null>(null);
   const textReviewResolverRef = useRef<((text: string | null) => void) | null>(null);
-  const targetHudEntryRef = useRef<HudTimelineEntry | null>(null);
   const previousActiveWordRef = useRef(-1);
   const lastTrackedWordIndexRef = useRef(-1);
   const lastTrackedAudioTimeRef = useRef(-1);
@@ -397,10 +400,7 @@ export function App() {
   const [updateRegistration, setUpdateRegistration] = useState<ServiceWorkerRegistration | null>(null);
   const [backupStatus, setBackupStatus] = useState<BackupStatus>(() => getBackupStatus());
   const [backupReminderDismissed, setBackupReminderDismissed] = useState(false);
-  const [displayedHudEntry, setDisplayedHudEntry] = useState<HudTimelineEntry | null>(null);
-  const [targetHudEntry, setTargetHudEntry] = useState<HudTimelineEntry | null>(null);
   const [activeSegmentIndex, setActiveSegmentIndex] = useState(-1);
-  const [hudFading, setHudFading] = useState(false);
   const [renderedWordCount, setRenderedWordCount] = useState(0);
   const [transcriptWindow, setTranscriptWindow] = useState<TranscriptWindow | null>(null);
   const [transcriptMetricsVersion, setTranscriptMetricsVersion] = useState(0);
@@ -582,10 +582,7 @@ export function App() {
     }
 
     const nextHudEntry = findHudEntry(hudTimelineRef.current, time);
-    if (nextHudEntry?.key !== targetHudEntryRef.current?.key) {
-      targetHudEntryRef.current = nextHudEntry;
-      setTargetHudEntry(nextHudEntry);
-    }
+    setHudEntry(nextHudEntry);
   }, [applyActiveWordHighlight, syncWindowForActiveWord]);
 
   useEffect(() => {
@@ -1036,28 +1033,6 @@ export function App() {
     const frame = window.requestAnimationFrame(() => restore(true));
     return () => window.cancelAnimationFrame(frame);
   }, [activeSession, renderedWordCount, screen]);
-
-  useEffect(() => {
-    if (targetHudEntry?.key === displayedHudEntry?.key) return;
-    if (hudTransitionRef.current !== null) window.clearTimeout(hudTransitionRef.current);
-
-    if (!displayedHudEntry) {
-      setDisplayedHudEntry(targetHudEntry);
-      setHudFading(false);
-      return;
-    }
-
-    setHudFading(true);
-    hudTransitionRef.current = window.setTimeout(() => {
-      setDisplayedHudEntry(targetHudEntry);
-      setHudFading(false);
-      hudTransitionRef.current = null;
-    }, 120);
-
-    return () => {
-      if (hudTransitionRef.current !== null) window.clearTimeout(hudTransitionRef.current);
-    };
-  }, [displayedHudEntry, targetHudEntry]);
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
@@ -1632,9 +1607,9 @@ export function App() {
   useEffect(() => () => {
     stopAnimation();
     stopTranscriptScroll();
+    setHudEntry(null);
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     if (sleepTimerRef.current !== null) window.clearTimeout(sleepTimerRef.current);
-    if (hudTransitionRef.current !== null) window.clearTimeout(hudTransitionRef.current);
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     if (tapTimerRef.current !== null) window.clearTimeout(tapTimerRef.current);
     if (pressGestureRef.current) window.clearTimeout(pressGestureRef.current.timer);
@@ -2746,7 +2721,6 @@ export function App() {
       activeWordIndexRef.current = -1;
       previousActiveWordRef.current = -1;
       activeSegmentIndexRef.current = -1;
-      targetHudEntryRef.current = null;
       lastTrackedWordIndexRef.current = -1;
       lastTrackedAudioTimeRef.current = -1;
       scrollTargetRef.current = 0;
@@ -2760,12 +2734,10 @@ export function App() {
       transcriptWindowRef.current = null;
       setTranscriptWindow(null);
       setActiveSegmentIndex(-1);
-      setTargetHudEntry(null);
+      setHudEntry(null);
       setDuration(0);
       playingRef.current = false;
       setPlaying(false);
-      setDisplayedHudEntry(null);
-      setHudFading(false);
       setLibraryOpen(false);
       setSessionPreviewRecords(previewRecords);
       setScreen(previewRecords.length ? 'session-listening' : 'reader');
@@ -3800,16 +3772,12 @@ export function App() {
       ) : (
         <>
           <div className="reading-workspace">
-          <section className="reader-stage" data-tones={showTones ? 'on' : 'off'} style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
-            <div className={`reader-hud-slot${displayedHudEntry ? ' has-content' : ''}`} aria-live="polite">
-              {excerptSelectionMode ? <aside className="excerpt-selection-bar"><div><strong>Seleccionar texto</strong><span>{excerptSelectionStatus}</span></div><button type="button" disabled={excerptSelectionStart === null || excerptSelectionEnd === null} onClick={() => void copyExcerptSelection()}>Copiar</button><button type="button" disabled={!excerptSelectionText} onClick={() => setContextualExplanationOpen(true)}>Explicar</button><button type="button" onClick={cancelExcerptSelection}>Cancelar</button></aside> : <aside className="reader-hud" title={displayedHudEntry?.entry.meaning}>
-                <div className={`reader-hud-content${hudFading || !displayedHudEntry ? ' is-fading' : ''}`} aria-hidden={!displayedHudEntry}>
-                  <strong>{displayedHudEntry?.entry.hanzi ?? '\u00a0'}</strong>
-                  <span className="hud-pinyin">{displayedHudEntry?.entry.pinyin ?? '\u00a0'}</span>
-                  <span className="hud-meaning">{displayedHudEntry ? firstMeanings(displayedHudEntry.entry.meaning) : '\u00a0'}</span>
-                </div>
-              </aside>}
-            </div>
+          <section className="reader-stage" data-tones={showTones ? 'on' : 'off'} data-tone-marks={toneMarks} style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
+            {excerptSelectionMode ? (
+              <div className="reader-hud-slot has-content" aria-live="polite">
+                <aside className="excerpt-selection-bar"><div><strong>Seleccionar texto</strong><span>{excerptSelectionStatus}</span></div><button type="button" disabled={excerptSelectionStart === null || excerptSelectionEnd === null} onClick={() => void copyExcerptSelection()}>Copiar</button><button type="button" disabled={!excerptSelectionText} onClick={() => setContextualExplanationOpen(true)}>Explicar</button><button type="button" onClick={cancelExcerptSelection}>Cancelar</button></aside>
+              </div>
+            ) : <ReaderHud />}
             <div className="transcript" ref={transcriptRef} aria-label="Transcripción china">
               <Transcript
                 words={parsed.words}

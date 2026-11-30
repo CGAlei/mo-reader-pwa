@@ -309,10 +309,11 @@ button.import-button { color: inherit; }
   pointer-events: none;
 }
 
-.reader-hud-content { display: flex; align-items: baseline; gap: 10px; min-height: 30px; opacity: 1; transition: opacity 120ms ease, transform 120ms ease; }
+.reader-hud-content { display: flex; align-items: baseline; gap: 10px; min-height: 30px; opacity: 1; animation: hud-enter 140ms ease-out; }
 .reader-hud-content.is-fading { opacity: 0; transform: translateY(2px); }
 
 .reader-hud strong { flex: 0 0 auto; color: var(--mo-bright); font-size: 29px; line-height: 1; }
+@keyframes hud-enter { from { opacity: 0; } }
 .reader-hud span { overflow: hidden; text-overflow: ellipsis; }
 .hud-pinyin { flex: 0 1 auto; min-width: 0; color: var(--mo-muted); font-size: 17px; }
 .hud-meaning { flex: 1 1 auto; min-width: 3ch; color: var(--mo-text); font-size: 17px; }
@@ -492,6 +493,33 @@ button.import-button { color: inherit; }
 .word.tutor .tone-char { --tone-mark-color: color-mix(in srgb, var(--tone-base, var(--mo-text)) 76%, var(--word-tutor)); }
 .word.active .tone-char { --tone-mark-color: color-mix(in srgb, var(--tone-base, var(--mo-text)) 82%, var(--mo-bright)); }
 .word.excerpt-selected .tone-char, .word.saved.excerpt-selected .tone-char, .word.active.excerpt-selected .tone-char { --tone-mark-color: color-mix(in srgb, var(--tone-base, var(--mo-text)) 80%, var(--mo-bright)); }
+
+/* Variante experimental (?tone-marks=glyph): marcas tipográficas en lugar de
+   máscaras SVG. Pintar glifos ya cacheados evita cientos de máscaras por
+   pantalla y mantiene exactamente los mismos colores de estado. */
+.reader-stage[data-tone-marks='glyph'] .tone-char::before {
+  content: '';
+  top: var(--tone-gap-top);
+  left: 0;
+  width: 100%;
+  height: var(--tone-height);
+  transform: none;
+  display: grid;
+  place-items: center;
+  background: none;
+  -webkit-mask: none;
+  mask: none;
+  color: var(--tone-mark-color);
+  font-family: "Noto Sans", "Segoe UI", system-ui, sans-serif;
+  font-size: calc(var(--tone-height) * 1.6);
+  font-weight: 700;
+  line-height: 1;
+}
+.reader-stage[data-tone-marks='glyph'] .tone-char.tone-1::before { content: 'ˉ'; }
+.reader-stage[data-tone-marks='glyph'] .tone-char.tone-2::before { content: 'ˊ'; }
+.reader-stage[data-tone-marks='glyph'] .tone-char.tone-3::before { content: 'ˇ'; }
+.reader-stage[data-tone-marks='glyph'] .tone-char.tone-4::before { content: 'ˋ'; }
+.reader-stage[data-tone-marks='glyph'] .tone-char.tone-empty::before { visibility: hidden; }
 
 @keyframes word-pop {
   50% { transform: scale(1.07); }
@@ -1240,7 +1268,6 @@ button.import-button { color: inherit; }
   font-weight: 500;
   line-height: 1.35;
   text-align: center;
-  backdrop-filter: blur(12px);
 }
 .subtitle-panel button { display: block; margin: 8px auto 0; min-height: 34px; padding: 0 13px; border: 1px solid var(--mo-accent); border-radius: 10px; background: color-mix(in srgb, var(--mo-accent) 12%, transparent); color: var(--mo-accent); font-size: 12px; font-weight: 700; cursor: pointer; text-shadow: none; }
 .subtitle-panel button:disabled { opacity: .65; cursor: default; }
