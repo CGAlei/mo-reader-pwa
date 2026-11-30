@@ -3790,7 +3790,7 @@ export function App() {
       ) : (
         <>
           <div className="reading-workspace">
-          <section className="reader-stage" style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
+          <section className="reader-stage" data-tones={showTones ? 'on' : 'off'} style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
             <div className={`reader-hud-slot${displayedHudEntry ? ' has-content' : ''}`} aria-live="polite">
               {excerptSelectionMode ? <aside className="excerpt-selection-bar"><div><strong>Seleccionar texto</strong><span>{excerptSelectionStatus}</span></div><button type="button" disabled={excerptSelectionStart === null || excerptSelectionEnd === null} onClick={() => void copyExcerptSelection()}>Copiar</button><button type="button" disabled={!excerptSelectionText} onClick={() => setContextualExplanationOpen(true)}>Explicar</button><button type="button" onClick={cancelExcerptSelection}>Cancelar</button></aside> : <aside className="reader-hud" title={displayedHudEntry?.entry.meaning}>
                 <div className={`reader-hud-content${hudFading || !displayedHudEntry ? ' is-fading' : ''}`} aria-hidden={!displayedHudEntry}>

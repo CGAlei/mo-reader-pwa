@@ -421,6 +421,11 @@ button.import-button { color: inherit; }
   user-select: none;
 }
 
+/* Sin marcas de tono, conservamos el mismo ritmo vertical entre líneas que con tonos activos. */
+.reader-stage[data-tones='off'] .word {
+  margin-top: calc(var(--tone-gap-top) + var(--tone-height) + var(--tone-gap-bottom));
+}
+
 .word.active {
   color: var(--mo-bright);
   border-bottom-color: var(--mo-accent);
