@@ -32,8 +32,8 @@ import { buildTimedSubtitleSegments, mergeTranslations, parseSessionJson } from 
 import { DEFAULT_SUBTITLE_COLOR, normalizeSubtitleColor } from '../domain/subtitle-colors';
 import { isCleanTranslation, translationQualityReport } from '../domain/subtitle-integrity';
 import { AUTO_SUBTITLE_FONT_SIZE, normalizeSubtitleFontSize, stepSubtitleFontSize, subtitleFontCss } from '../domain/subtitle-typography';
-import { anchoredScrollTop, centeredScrollTop, findActiveIndex } from '../domain/timeline';
-import { nextSmoothScrollPosition } from '../domain/scroll-motion';
+import { anchoredScrollTop, findActiveIndex } from '../domain/timeline';
+import { followScrollTarget, nextSmoothScrollPosition } from '../domain/scroll-motion';
 import { exceedsPressMovement, LONG_PRESS_DELAY_MS } from '../domain/press-gesture';
 import type { DictionaryEntry, DictionaryIndex, LibraryFile, ParsedSession, ReaderSession, WordTiming } from '../domain/models';
 import { EMPTY_AI_SECRETS, type AiSecrets, type AiSettings, type WordCollectionStatus, type WordInsight, type WordRecord } from '../domain/enrichment';
@@ -97,6 +97,16 @@ const READER_FONTS = [
   ['OPPOSans', 'OPPOSans'],
   ['system-ui', 'Sistema'],
 ] as const;
+
+interface TranscriptMetrics {
+  tops: Int32Array;
+  heights: Int32Array;
+  clientHeight: number;
+  scrollHeight: number;
+  fontSize: number;
+  fontFamily: string;
+  showTones: boolean;
+}
 
 async function readJson(file: File, kind: string): Promise<unknown> {
   try {
@@ -268,6 +278,8 @@ export function App() {
   const scrollAnimationRef = useRef<number | null>(null);
   const scrollTargetRef = useRef(0);
   const scrollFrameTimeRef = useRef(0);
+  const scrollPositionRef = useRef(0);
+  const transcriptMetricsRef = useRef<TranscriptMetrics | null>(null);
   const readerPositionRef = useRef<{ sessionId: string; activeWordIndex: number; wordViewportOffset: number; scrollTop: number } | null>(null);
   const sessionLoadMetricsRef = useRef<{ name: string; startedAt: number; parsedAt: number; words: number } | null>(null);
   const parsedSessionCacheRef = useRef(new Map<string, ParsedSession>());
@@ -551,9 +563,14 @@ export function App() {
     if (immediate) {
       stopTranscriptScroll();
       transcript.scrollTop = target;
+      scrollPositionRef.current = target;
       return;
     }
     if (scrollAnimationRef.current !== null) return;
+
+    scrollPositionRef.current = transcript.scrollTop;
+    if (Math.abs(target - scrollPositionRef.current) <= 0.5) return;
+    scrollFrameTimeRef.current = 0;
 
     const animate = (now: number) => {
       const element = transcriptRef.current;
@@ -563,17 +580,87 @@ export function App() {
       }
       const elapsed = scrollFrameTimeRef.current ? Math.min(50, now - scrollFrameTimeRef.current) : 16;
       scrollFrameTimeRef.current = now;
-      const next = nextSmoothScrollPosition(element.scrollTop, scrollTargetRef.current, elapsed);
+      const next = nextSmoothScrollPosition(scrollPositionRef.current, scrollTargetRef.current, elapsed);
       if (Math.abs(scrollTargetRef.current - next) <= 0.5) {
         element.scrollTop = scrollTargetRef.current;
+        scrollPositionRef.current = scrollTargetRef.current;
         stopTranscriptScroll();
         return;
       }
       element.scrollTop = next;
+      scrollPositionRef.current = next;
       scrollAnimationRef.current = window.requestAnimationFrame(animate);
     };
     scrollAnimationRef.current = window.requestAnimationFrame(animate);
   }, [stopTranscriptScroll]);
+
+  const measureTranscriptLayout = useCallback(() => {
+    const transcript = transcriptRef.current;
+    const session = parsed;
+    if (!transcript || !session) return;
+    const count = Math.min(renderedWordCount, session.words.length);
+    if (count <= 0) {
+      transcriptMetricsRef.current = null;
+      return;
+    }
+    const tops = new Int32Array(count);
+    const heights = new Int32Array(count);
+    for (let index = 0; index < count; index += 1) {
+      const word = wordRefs.current[index];
+      if (!word) {
+        tops[index] = -1;
+        heights[index] = 0;
+        continue;
+      }
+      tops[index] = word.offsetTop;
+      heights[index] = word.offsetHeight;
+    }
+    transcriptMetricsRef.current = {
+      tops,
+      heights,
+      clientHeight: transcript.clientHeight,
+      scrollHeight: transcript.scrollHeight,
+      fontSize,
+      fontFamily,
+      showTones,
+    };
+  }, [fontFamily, fontSize, parsed, renderedWordCount, showTones]);
+
+  useLayoutEffect(() => {
+    if (screen !== 'reader' || !parsed) return;
+    const frame = window.requestAnimationFrame(measureTranscriptLayout);
+    return () => window.cancelAnimationFrame(frame);
+  }, [measureTranscriptLayout, parsed, screen]);
+
+  useEffect(() => {
+    if (screen !== 'reader') return;
+    const transcript = transcriptRef.current;
+    if (!transcript || typeof ResizeObserver === 'undefined') return;
+    let frame = 0;
+    const schedule = () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(measureTranscriptLayout);
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(transcript);
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener('resize', schedule);
+    };
+  }, [measureTranscriptLayout, screen]);
+
+  useEffect(() => {
+    if (screen !== 'reader') return;
+    const transcript = transcriptRef.current;
+    if (!transcript) return;
+    const handleScroll = () => {
+      if (scrollAnimationRef.current === null) scrollPositionRef.current = transcript.scrollTop;
+    };
+    transcript.addEventListener('scroll', handleScroll, { passive: true });
+    return () => transcript.removeEventListener('scroll', handleScroll);
+  }, [screen]);
 
   const startAnimation = useCallback(() => {
     stopAnimation();
@@ -724,6 +811,7 @@ export function App() {
       transcript.scrollTop = word
         ? anchoredScrollTop(word.offsetTop, saved.wordViewportOffset, transcript.scrollHeight - transcript.clientHeight)
         : anchoredScrollTop(saved.scrollTop, 0, transcript.scrollHeight - transcript.clientHeight);
+      scrollPositionRef.current = transcript.scrollTop;
       readerPositionRef.current = null;
     };
     restore();
@@ -733,19 +821,43 @@ export function App() {
 
   useEffect(() => {
     if (activeWordIndex < 0 || !playing || document.hidden) return;
-    const word = wordRefs.current[activeWordIndex];
     const transcript = transcriptRef.current;
-    if (!word || !transcript) return;
-    const target = centeredScrollTop(
-      word.offsetTop,
-      word.offsetHeight,
-      transcript.clientHeight,
-      transcript.scrollHeight - transcript.clientHeight,
-    );
+    if (!transcript) return;
+    const word = wordRefs.current[activeWordIndex];
+    const metrics = transcriptMetricsRef.current;
+    const currentMetrics = metrics
+      && metrics.fontSize === fontSize
+      && metrics.fontFamily === fontFamily
+      && metrics.showTones === showTones
+      ? metrics
+      : null;
+
+    let lineTop: number | undefined;
+    let lineHeight: number | undefined;
+    let viewportHeight: number;
+    let scrollHeight: number;
+
+    if (currentMetrics && activeWordIndex < currentMetrics.tops.length && currentMetrics.tops[activeWordIndex] >= 0) {
+      lineTop = currentMetrics.tops[activeWordIndex];
+      lineHeight = currentMetrics.heights[activeWordIndex];
+      viewportHeight = currentMetrics.clientHeight;
+      scrollHeight = currentMetrics.scrollHeight;
+    } else {
+      lineTop = word?.offsetTop;
+      lineHeight = word?.offsetHeight;
+      viewportHeight = transcript.clientHeight;
+      scrollHeight = transcript.scrollHeight;
+    }
+
+    if (lineTop === undefined || lineHeight === undefined) return;
+    const maxScrollTop = Math.max(0, scrollHeight - viewportHeight);
+    const target = followScrollTarget(lineTop, lineHeight, viewportHeight, scrollPositionRef.current, maxScrollTop);
+    if (target === null) return;
+
     const distance = lastScrolledWordRef.current < 0 ? 0 : Math.abs(activeWordIndex - lastScrolledWordRef.current);
     scrollTranscriptTo(target, distance > 24);
     lastScrolledWordRef.current = activeWordIndex;
-  }, [activeWordIndex, playing, scrollTranscriptTo]);
+  }, [activeWordIndex, fontFamily, fontSize, playing, scrollTranscriptTo, showTones]);
 
   useEffect(() => {
     if (targetHudEntry?.key === displayedHudEntry?.key) return;
@@ -2444,6 +2556,9 @@ export function App() {
       activeWordIndexRef.current = -1;
       activeSegmentIndexRef.current = -1;
       targetHudEntryRef.current = null;
+      lastScrolledWordRef.current = -1;
+      scrollPositionRef.current = 0;
+      transcriptMetricsRef.current = null;
       setActiveWordIndex(-1);
       setActiveSegmentIndex(-1);
       setTargetHudEntry(null);

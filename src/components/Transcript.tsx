@@ -1,6 +1,6 @@
 import { Fragment, memo, useMemo, type MutableRefObject } from 'react';
 import type { WordTiming } from '../domain/models';
-import { getWordTones, toneClassName, type WordTones } from '../domain/tone-annotations';
+import { getWordTones, isHanCharacter, toneClassName, type WordTones } from '../domain/tone-annotations';
 import { wordHighlightClass } from '../domain/word-highlights';
 
 const WORD_CHUNK_SIZE = 400;
@@ -33,13 +33,12 @@ interface TranscriptChunkProps extends Omit<TranscriptProps, 'renderedWordCount'
 function toneContent(text: string, tones: WordTones | null) {
   if (!tones) return text;
   return [...text].map((char, index) => {
-    const className = toneClassName(tones[index] ?? null);
-    if (!className) return <Fragment key={index}>{char}</Fragment>;
+    if (!isHanCharacter(char)) return <Fragment key={index}>{char}</Fragment>;
+    const className = toneClassName(tones[index] ?? null) ?? 'tone-empty';
     return (
-      <ruby className="tone-char" key={index}>
+      <span className={`tone-char ${className}`} key={index}>
         {char}
-        <rt className={className} aria-hidden="true" />
-      </ruby>
+      </span>
     );
   });
 }

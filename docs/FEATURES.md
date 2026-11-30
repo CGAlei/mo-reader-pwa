@@ -7,7 +7,7 @@
 - favoritos de sesión persistentes, incluidos en el backup;
 - acciones de biblioteca plegables para reducir el ruido visual;
 - MP3, M4A y WAV;
-- karaoke por palabra y segmentos;
+- karaoke por palabra y segmentos, con scroll por líneas y banda muerta;
 - marcas vectoriales de tono sobre cada carácter, con trazo caligráfico, color atenuado por tono y sin pinyin;
 - subtítulos `.es.json`;
 - sesiones recientes y progreso local;

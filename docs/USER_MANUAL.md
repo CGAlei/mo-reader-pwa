@@ -32,11 +32,13 @@ desplegarlos.
 
 Abre una sesión para usar karaoke, velocidad y subtítulos. La velocidad usa
 **0.8×, 0.9× y 1×** para evitar la distorsión de voces a velocidades extremas.
-En los controles expandidos, **Tonos** muestra la marca de contorno del tono
-sobre cada carácter, con un color suave por tono y sin pinyin; el tono neutro
-queda sin marca. Toca una palabra para guardarla en **Mis palabras**, marcarla
-como favorita o enviarla al repaso SRS. Las fichas nuevas de IA son
-provisionales hasta revisarlas.
+El texto acompaña la lectura por líneas: se mantiene quieto mientras la línea
+activa está en la banda central y se desliza cuando sale de ella. En los
+controles expandidos, **Tonos** muestra la marca de contorno del tono sobre
+cada carácter, con un color suave por tono y sin pinyin; el tono neutro queda
+sin marca. Toca una palabra para guardarla en **Mis palabras**, marcarla como
+favorita o enviarla al repaso SRS. Las fichas nuevas de IA son provisionales
+hasta revisarlas.
 
 ## Oraciones de contexto
 

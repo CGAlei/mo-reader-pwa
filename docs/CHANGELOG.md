@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-30 · Scroll del karaoke por líneas
+
+- El seguimiento deja de recentrar cada palabra: ahora trabaja por líneas visuales, con una banda muerta del 32 %–68 % de la ventana y un punto de anclaje en el 55 %. El texto solo se mueve cuando la línea activa sale de esa banda.
+- El suavizado pasa a 160 ms por frame y se conserva la posición actual en una ref, evitando leer `scrollTop` en cada animación.
+- Las posiciones de las palabras y la altura del transcript se miden una vez por cambio de layout y se cachean; el scroll ya no lee `offsetTop` en cada palabra.
+- Los tonos se renderizan con un `span` por hanzi en lugar de `<ruby>/<rt>`. Se elimina el layout ruby y bajan los nodos del transcript.
+- Se retiró la animación de escala `word-pop`; el resaltado activo conserva color, fondo y borde.
+- Nuevas pruebas de `followScrollTarget` para banda, anclaje, límites y medidas inválidas.
+
+
 ## 2026-11-29 · Tonos vectoriales en el karaoke
 
 - Marcas de contorno dibujadas con SVG como máscara CSS sobre cada hanzi; no se usan glifos de pinyin ni caracteres de tono.
