@@ -1,16 +1,10 @@
 import { Fragment, memo, useMemo, type MutableRefObject } from 'react';
 import type { WordTiming } from '../domain/models';
 import { getWordTones, isHanCharacter, toneClassName, type WordTones } from '../domain/tone-annotations';
+import type { TranscriptWindowRange } from '../domain/transcript-window';
 import { wordHighlightClass } from '../domain/word-highlights';
 
 const WORD_CHUNK_SIZE = 400;
-
-interface TranscriptWindowRange {
-  start: number;
-  end: number;
-  topSpacer: number;
-  bottomSpacer: number;
-}
 
 interface TranscriptProps {
   words: readonly WordTiming[];

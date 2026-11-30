@@ -22,7 +22,7 @@ export function continuousLineScrollTarget(
   viewportHeight: number,
   maxScrollTop: number,
   anchorRatio = CONTINUOUS_SCROLL_ANCHOR,
-): number {
+): number | null {
   if (
     !Number.isFinite(currentTop)
     || !Number.isFinite(currentBottom)
@@ -31,9 +31,10 @@ export function continuousLineScrollTarget(
     || !Number.isFinite(progress)
     || !Number.isFinite(viewportHeight)
     || !Number.isFinite(maxScrollTop)
+    || !Number.isFinite(anchorRatio)
     || viewportHeight <= 0
   ) {
-    return 0;
+    return null;
   }
   const currentCenter = currentTop + (currentBottom - currentTop) / 2;
   const nextCenter = nextTop + (nextBottom - nextTop) / 2;

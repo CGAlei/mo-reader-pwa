@@ -20,6 +20,11 @@ export function isHanCharacter(char: string): boolean {
   return HAN_CHARACTER.test(char);
 }
 
+/** Comprueba si una cadena contiene al menos un carácter Han. */
+export function hasHanCharacter(text: string): boolean {
+  return HAN_CHARACTER.test(text);
+}
+
 /** Extrae el tono de una sílaba pinyin (con diacrítico o con sufijo numérico). */
 export function toneNumberFromPinyinSyllable(syllable: string): ToneNumber {
   const value = syllable.normalize('NFC').toLocaleLowerCase();

@@ -39,8 +39,11 @@ describe('continuousLineScrollTarget', () => {
     expect(continuousLineScrollTarget(400, 460, 460, 520, -1, viewport, maxScroll)).toBe(256);
   });
 
-  it('ignora medidas inválidas', () => {
-    expect(continuousLineScrollTarget(400, 460, 460, 520, 0.5, 0, maxScroll)).toBe(0);
-    expect(continuousLineScrollTarget(Number.NaN, 460, 460, 520, 0.5, viewport, maxScroll)).toBe(0);
+  it('devuelve null ante medidas inválidas para conservar la posición', () => {
+    expect(continuousLineScrollTarget(400, 460, 460, 520, 0.5, 0, maxScroll)).toBeNull();
+    expect(continuousLineScrollTarget(400, 460, 460, 520, 0.5, -100, maxScroll)).toBeNull();
+    expect(continuousLineScrollTarget(Number.NaN, 460, 460, 520, 0.5, viewport, maxScroll)).toBeNull();
+    expect(continuousLineScrollTarget(400, 460, 460, 520, Number.POSITIVE_INFINITY, viewport, maxScroll)).toBeNull();
+    expect(continuousLineScrollTarget(400, 460, 460, 520, 0.5, viewport, Number.NaN)).toBeNull();
   });
 });

@@ -34,6 +34,14 @@ import { isCleanTranslation, translationQualityReport } from '../domain/subtitle
 import { AUTO_SUBTITLE_FONT_SIZE, normalizeSubtitleFontSize, stepSubtitleFontSize, subtitleFontCss } from '../domain/subtitle-typography';
 import { anchoredScrollTop, findActiveIndex } from '../domain/timeline';
 import { continuousLineScrollTarget, nextSmoothScrollPosition } from '../domain/scroll-motion';
+import { hasHanCharacter } from '../domain/tone-annotations';
+import {
+  buildTranscriptWindow,
+  lineIndexAtScroll,
+  shouldReuseTranscriptWindow,
+  TRANSCRIPT_WINDOW_MIN_WORDS,
+  type TranscriptWindow,
+} from '../domain/transcript-window';
 import { exceedsPressMovement, LONG_PRESS_DELAY_MS } from '../domain/press-gesture';
 import type { DictionaryEntry, DictionaryIndex, LibraryFile, ParsedSession, ReaderSession, WordTiming } from '../domain/models';
 import { EMPTY_AI_SECRETS, type AiSecrets, type AiSettings, type WordCollectionStatus, type WordInsight, type WordRecord } from '../domain/enrichment';
@@ -113,38 +121,6 @@ interface TranscriptMetrics {
   fontSize: number;
   fontFamily: string;
   showTones: boolean;
-}
-
-interface TranscriptWindow {
-  start: number;
-  end: number;
-  startLine: number;
-  endLine: number;
-  topSpacer: number;
-  bottomSpacer: number;
-}
-
-const HAN_TEXT = /\p{Script=Han}/u;
-const TRANSCRIPT_WINDOW_MIN_WORDS = 1600;
-const TRANSCRIPT_WINDOW_BEFORE_LINES = 8;
-const TRANSCRIPT_WINDOW_AFTER_LINES = 20;
-const TRANSCRIPT_WINDOW_EDGE_LINES = 5;
-
-function lineIndexAtScroll(metrics: TranscriptMetrics, scrollTop: number, viewportHeight: number): number {
-  const target = scrollTop + viewportHeight * 0.5;
-  let low = 0;
-  let high = metrics.lineTops.length - 1;
-  let candidate = 0;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    if (metrics.lineTops[middle] <= target) {
-      candidate = middle;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  return candidate;
 }
 
 async function readJson(file: File, kind: string): Promise<unknown> {
@@ -313,7 +289,7 @@ export function App() {
   const textReviewResolverRef = useRef<((text: string | null) => void) | null>(null);
   const targetHudEntryRef = useRef<HudTimelineEntry | null>(null);
   const previousActiveWordRef = useRef(-1);
-  const lastScrolledWordRef = useRef(-1);
+  const lastTrackedWordIndexRef = useRef(-1);
   const scrollAnimationRef = useRef<number | null>(null);
   const scrollTargetRef = useRef(0);
   const scrollFrameTimeRef = useRef(0);
@@ -597,16 +573,17 @@ export function App() {
     if (scrollAnimationRef.current !== null) window.cancelAnimationFrame(scrollAnimationRef.current);
     scrollAnimationRef.current = null;
     scrollFrameTimeRef.current = 0;
+    if (transcriptRef.current) scrollPositionRef.current = transcriptRef.current.scrollTop;
   }, []);
 
   const scrollTranscriptTo = useCallback((target: number, immediate: boolean) => {
     const transcript = transcriptRef.current;
-    if (!transcript) return;
+    if (!transcript || !Number.isFinite(target)) return;
     scrollTargetRef.current = target;
     if (immediate) {
       stopTranscriptScroll();
       transcript.scrollTop = target;
-      scrollPositionRef.current = target;
+      scrollPositionRef.current = transcript.scrollTop;
       return;
     }
     if (scrollAnimationRef.current !== null) return;
@@ -626,7 +603,6 @@ export function App() {
       const next = nextSmoothScrollPosition(scrollPositionRef.current, scrollTargetRef.current, elapsed);
       if (Math.abs(scrollTargetRef.current - next) <= 0.5) {
         element.scrollTop = scrollTargetRef.current;
-        scrollPositionRef.current = scrollTargetRef.current;
         stopTranscriptScroll();
         return;
       }
@@ -672,7 +648,7 @@ export function App() {
       heights[index] = height;
       if (contentTop < 0) contentTop = top;
       contentBottom = Math.max(contentBottom, top + height);
-      if (!HAN_TEXT.test(session.words[index]?.text ?? '')) {
+      if (!hasHanCharacter(session.words[index]?.text ?? '')) {
         lineForWord[index] = Math.max(0, lineIndex);
         continue;
       }
@@ -708,24 +684,6 @@ export function App() {
     setTranscriptMetricsVersion((value) => value + 1);
   }, [fontFamily, fontSize, parsed, renderedWordCount, showTones, transcriptWindow]);
 
-  const buildTranscriptWindow = useCallback((anchorLine: number, metrics: TranscriptMetrics): TranscriptWindow | null => {
-    const lastLine = metrics.lineTops.length - 1;
-    if (lastLine < 0) return null;
-    const safeLine = Math.max(0, Math.min(anchorLine, lastLine));
-    const startLine = Math.max(0, safeLine - TRANSCRIPT_WINDOW_BEFORE_LINES);
-    const endLine = Math.min(lastLine, safeLine + TRANSCRIPT_WINDOW_AFTER_LINES);
-    const start = metrics.lineStarts[startLine] ?? 0;
-    const end = metrics.lineEnds[endLine] ?? metrics.tops.length;
-    return {
-      start,
-      end,
-      startLine,
-      endLine,
-      topSpacer: Math.max(0, metrics.lineTops[startLine] - metrics.contentTop),
-      bottomSpacer: Math.max(0, metrics.contentBottom - metrics.lineBottoms[endLine]),
-    };
-  }, []);
-
   useEffect(() => {
     playingRef.current = playing;
   }, [playing]);
@@ -750,17 +708,10 @@ export function App() {
     const anchorLine = playing && activeLine >= 0
       ? activeLine
       : lineIndexAtScroll(metrics, scrollPositionRef.current, metrics.clientHeight);
-    setTranscriptWindow((current) => {
-      if (
-        current
-        && anchorLine >= current.startLine + TRANSCRIPT_WINDOW_EDGE_LINES
-        && anchorLine <= current.endLine - TRANSCRIPT_WINDOW_EDGE_LINES
-      ) {
-        return current;
-      }
-      return buildTranscriptWindow(anchorLine, metrics);
-    });
-  }, [activeWordIndex, buildTranscriptWindow, parsed, playing, renderedWordCount, transcriptMetricsVersion, transcriptWindow]);
+    setTranscriptWindow((current) => (
+      shouldReuseTranscriptWindow(current, anchorLine) ? current : buildTranscriptWindow(anchorLine, metrics)
+    ));
+  }, [activeWordIndex, parsed, playing, renderedWordCount, transcriptMetricsVersion, transcriptWindow]);
 
   useLayoutEffect(() => {
     if (screen !== 'reader' || !parsed) return;
@@ -814,16 +765,9 @@ export function App() {
       const metrics = transcriptMetricsRef.current;
       if (!metrics || metrics.lineTops.length === 0) return;
       const anchorLine = lineIndexAtScroll(metrics, transcript.scrollTop, transcript.clientHeight);
-      setTranscriptWindow((current) => {
-        if (
-          current
-          && anchorLine >= current.startLine + TRANSCRIPT_WINDOW_EDGE_LINES
-          && anchorLine <= current.endLine - TRANSCRIPT_WINDOW_EDGE_LINES
-        ) {
-          return current;
-        }
-        return buildTranscriptWindow(anchorLine, metrics);
-      });
+      setTranscriptWindow((current) => (
+        shouldReuseTranscriptWindow(current, anchorLine) ? current : buildTranscriptWindow(anchorLine, metrics)
+      ));
     };
     const handleScroll = () => {
       if (scrollAnimationRef.current === null) scrollPositionRef.current = transcript.scrollTop;
@@ -834,7 +778,7 @@ export function App() {
       if (frame) window.cancelAnimationFrame(frame);
       transcript.removeEventListener('scroll', handleScroll);
     };
-  }, [buildTranscriptWindow, screen]);
+  }, [screen]);
 
   const startAnimation = useCallback(() => {
     stopAnimation();
@@ -980,7 +924,7 @@ export function App() {
     const saved = readerPositionRef.current;
     const transcript = transcriptRef.current;
     if (!saved || saved.sessionId !== activeSession.id || !transcript) return;
-    const restore = () => {
+    const restore = (finalize: boolean) => {
       const word = wordRefs.current[saved.activeWordIndex];
       transcript.scrollTop = word
         ? anchoredScrollTop(word.offsetTop, saved.wordViewportOffset, transcript.scrollHeight - transcript.clientHeight)
@@ -990,12 +934,12 @@ export function App() {
       if (metrics) {
         setTranscriptWindow(buildTranscriptWindow(lineIndexAtScroll(metrics, transcript.scrollTop, transcript.clientHeight), metrics));
       }
-      readerPositionRef.current = null;
+      if (finalize && readerPositionRef.current === saved) readerPositionRef.current = null;
     };
-    restore();
-    const frame = window.requestAnimationFrame(restore);
+    restore(false);
+    const frame = window.requestAnimationFrame(() => restore(true));
     return () => window.cancelAnimationFrame(frame);
-  }, [activeSession, buildTranscriptWindow, renderedWordCount, screen]);
+  }, [activeSession, renderedWordCount, screen]);
 
   useEffect(() => {
     if (!playing || screen !== 'reader') return;
@@ -1019,6 +963,9 @@ export function App() {
         return;
       }
       const lineIndex = Math.max(0, metrics.lineForWord[index]);
+      if (lineIndex >= metrics.lineStarts.length || lineIndex >= metrics.lineEnds.length || lineIndex >= metrics.lineTops.length || lineIndex >= metrics.lineBottoms.length) {
+        return;
+      }
       const lineStartIndex = metrics.lineStarts[lineIndex];
       const lineEndIndex = metrics.lineEnds[lineIndex];
       const firstWord = session.words[lineStartIndex];
@@ -1043,15 +990,16 @@ export function App() {
         viewportHeight,
         maxScrollTop,
       );
+      if (target === null) return;
 
-      const previousIndex = lastScrolledWordRef.current;
+      const previousIndex = lastTrackedWordIndexRef.current;
       const distance = previousIndex < 0 ? 0 : Math.abs(index - previousIndex);
       if (distance > 24) {
         scrollTranscriptTo(target, true);
-        lastScrolledWordRef.current = index;
+        lastTrackedWordIndexRef.current = index;
         return;
       }
-      lastScrolledWordRef.current = index;
+      lastTrackedWordIndexRef.current = index;
       scrollTargetRef.current = target;
       if (scrollAnimationRef.current === null && Math.abs(target - scrollPositionRef.current) > 0.5) {
         scrollTranscriptTo(target, false);
@@ -2753,15 +2701,29 @@ export function App() {
       setExcerptSelectionEnd(null);
       setExcerptSelectionStatus('');
       setContextualExplanationOpen(false);
+      if (tapTimerRef.current !== null) {
+        window.clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      if (pressGestureRef.current) {
+        window.clearTimeout(pressGestureRef.current.timer);
+        pressGestureRef.current = null;
+      }
+      suppressedClickRef.current = null;
       setRenderedWordCount(Math.min(INITIAL_WORD_COUNT, nextParsed.words.length));
       setCurrentTime(0);
       activeWordIndexRef.current = -1;
+      previousActiveWordRef.current = -1;
       activeSegmentIndexRef.current = -1;
       targetHudEntryRef.current = null;
-      lastScrolledWordRef.current = -1;
+      lastTrackedWordIndexRef.current = -1;
+      scrollTargetRef.current = 0;
+      scrollFrameTimeRef.current = 0;
       scrollPositionRef.current = 0;
+      readerPositionRef.current = null;
       transcriptMetricsRef.current = null;
       lastTranscriptWidthRef.current = 0;
+      if (transcriptRef.current) transcriptRef.current.scrollTop = 0;
       setTranscriptWindow(null);
       setActiveWordIndex(-1);
       setActiveSegmentIndex(-1);
@@ -3803,7 +3765,7 @@ export function App() {
       ) : (
         <>
           <div className="reading-workspace">
-          <section className="reader-stage" data-tones={showTones ? 'on' : 'off'} style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
+          <section className="reader-stage" style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
             <div className={`reader-hud-slot${displayedHudEntry ? ' has-content' : ''}`} aria-live="polite">
               {excerptSelectionMode ? <aside className="excerpt-selection-bar"><div><strong>Seleccionar texto</strong><span>{excerptSelectionStatus}</span></div><button type="button" disabled={excerptSelectionStart === null || excerptSelectionEnd === null} onClick={() => void copyExcerptSelection()}>Copiar</button><button type="button" disabled={!excerptSelectionText} onClick={() => setContextualExplanationOpen(true)}>Explicar</button><button type="button" onClick={cancelExcerptSelection}>Cancelar</button></aside> : <aside className="reader-hud" title={displayedHudEntry?.entry.meaning}>
                 <div className={`reader-hud-content${hudFading || !displayedHudEntry ? ' is-fading' : ''}`} aria-hidden={!displayedHudEntry}>
@@ -3889,7 +3851,7 @@ export function App() {
             </div>}
           </section> : <button className="controls-reveal" onClick={() => setControlsMode('compact')} aria-label="Mostrar controles"><span /></button>}
           </div>
-          <KaraokePerformanceMonitor playing={playing} renderedWords={renderedWordCount} />
+          <KaraokePerformanceMonitor playing={playing} renderedWords={transcriptWindow ? transcriptWindow.end - transcriptWindow.start : renderedWordCount} />
           {parsed.warnings.length > 0 && <details className="warnings"><summary>Diagnóstico ({parsed.warnings.length})</summary><ul>{parsed.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></details>}
         </>
       )}
