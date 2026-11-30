@@ -1,5 +1,6 @@
-import { memo, type MutableRefObject } from 'react';
+import { Fragment, memo, useMemo, type MutableRefObject } from 'react';
 import type { WordTiming } from '../domain/models';
+import { getWordTones, toneClassName, type WordTones } from '../domain/tone-annotations';
 import { wordHighlightClass } from '../domain/word-highlights';
 
 const WORD_CHUNK_SIZE = 400;
@@ -11,6 +12,8 @@ interface TranscriptProps {
   tutorWords: ReadonlySet<string>;
   tutorAudioWords: ReadonlySet<string>;
   showSavedWords: boolean;
+  showTones: boolean;
+  lexiconPinyin?: ReadonlyMap<string, string>;
   selectionMode: boolean;
   selectionStart: number | null;
   selectionEnd: number | null;
@@ -27,7 +30,28 @@ interface TranscriptChunkProps extends Omit<TranscriptProps, 'renderedWordCount'
   end: number;
 }
 
-const TranscriptChunk = memo(function TranscriptChunk({ words, start, end, savedWords, tutorWords, tutorAudioWords, showSavedWords, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptChunkProps) {
+function toneContent(text: string, tones: WordTones | null) {
+  if (!tones) return text;
+  return [...text].map((char, index) => {
+    const className = toneClassName(tones[index] ?? null);
+    if (!className) return <Fragment key={index}>{char}</Fragment>;
+    return (
+      <ruby className="tone-char" key={index}>
+        {char}
+        <rt className={className} aria-hidden="true" />
+      </ruby>
+    );
+  });
+}
+
+const TranscriptChunk = memo(function TranscriptChunk({ words, start, end, savedWords, tutorWords, tutorAudioWords, showSavedWords, showTones, lexiconPinyin, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptChunkProps) {
+  const tones = useMemo(
+    () => showTones
+      ? words.slice(start, end).map((word) => getWordTones(word.text, lexiconPinyin?.get(word.text.trim())))
+      : null,
+    [end, lexiconPinyin, showTones, start, words],
+  );
+
   return words.slice(start, end).map((word, offset) => {
     const index = start + offset;
     const selected = selectionStart !== null && selectionEnd !== null && index >= Math.min(selectionStart, selectionEnd) && index <= Math.max(selectionStart, selectionEnd);
@@ -57,13 +81,13 @@ const TranscriptChunk = memo(function TranscriptChunk({ words, start, end, saved
         onPointerCancel={(event) => onPressEnd(event.pointerId)}
         onContextMenu={(event) => event.preventDefault()}
       >
-        {word.text}
+        {toneContent(word.text, tones?.[offset] ?? null)}
       </button>
     );
   });
 });
 
-export const Transcript = memo(function Transcript({ words, renderedWordCount, savedWords, tutorWords, tutorAudioWords, showSavedWords, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptProps) {
+export const Transcript = memo(function Transcript({ words, renderedWordCount, savedWords, tutorWords, tutorAudioWords, showSavedWords, showTones, lexiconPinyin, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptProps) {
   const chunks = [];
   for (let start = 0; start < renderedWordCount; start += WORD_CHUNK_SIZE) {
     chunks.push(
@@ -76,6 +100,8 @@ export const Transcript = memo(function Transcript({ words, renderedWordCount, s
         tutorWords={tutorWords}
         tutorAudioWords={tutorAudioWords}
         showSavedWords={showSavedWords}
+        showTones={showTones}
+        lexiconPinyin={lexiconPinyin}
         selectionMode={selectionMode}
         selectionStart={selectionStart}
         selectionEnd={selectionEnd}

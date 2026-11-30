@@ -9,6 +9,7 @@ y herramientas de enriquecimiento bajo demanda.
 - Biblioteca local por temas y sesiones recientes.
 - Barra lateral con modos Árbol, Recientes y Favoritos, y acciones plegables.
 - Audio `.mp3`, `.m4a` y `.wav` con karaoke sincronizado.
+- Marcas vectoriales de tono sobre cada carácter (conmutables, sin pinyin).
 - Subtítulos españoles opcionales mediante `.es.json`.
 - Estructura temática `Importado` / `Sesiones derivadas`.
 - Audio externo sin clasificar en `00 - Nuevas generaciones/Importado`.
@@ -17,6 +18,8 @@ y herramientas de enriquecimiento bajo demanda.
 - Tarjeta de palabra con formas de decirlo y relaciones por carácter compartido.
 - Búsqueda de oraciones en caché sobre toda la biblioteca; banco contextual permanente.
 - Explicaciones contextuales guardadas localmente.
+- Interact: corrección de tus oraciones y conversación en chino con roles separados.
+- Resaltado del vocabulario propio dentro de las respuestas y detección de errores repetidos.
 - Backup y restauración de progreso, fichas, SRS y audio generado.
 - Copia opcional de los backups en Google Drive para restaurarlos en Android.
 - Instalación como PWA y lectura local sin servidor de reproducción.

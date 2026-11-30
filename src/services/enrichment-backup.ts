@@ -23,8 +23,10 @@ import { isSentenceReference, mergeSentenceReferences, type SentenceReference } 
 import { sha256Hex } from './reference-audio-generation';
 import type { StoredSessionTranslation } from './session-translations-storage';
 import { blobChunks, buildZipArchive, byteChunks, createPersistentSink, importZipAudio, readZipEntry, type ArchiveSource } from './backup-archive';
+import { normalizeInteractThread, type InteractThread } from '../domain/interact';
+import { loadAllInteractThreads, saveInteractThread, type InteractReasonLogEntry } from './interact-storage';
 
-const BACKUP_VERSION = 16;
+const BACKUP_VERSION = 17;
 const MANIFEST_NAME = 'mo-reader-backup.json';
 const EVENT_TYPES = new Set(['word_tapped', 'word_card_opened', 'lexical_generated', 'insight_requested', 'insight_generated', 'insight_failed', 'audio_requested', 'audio_generated', 'audio_played', 'favorite_changed', 'organization_changed', 'classification_updated']);
 
@@ -61,7 +63,7 @@ export interface TutorAudioBackupEntry {
 
 interface EnrichmentBackupManifest {
   app: 'mo-reader-pwa';
-  version: 16;
+  version: 17;
   exportedAt: string;
   insights: WordInsight[];
   events: WordInteractionEvent[];
@@ -83,6 +85,8 @@ interface EnrichmentBackupManifest {
   sessionTranslations: StoredSessionTranslation[];
   sentences: SentenceReference[];
   referenceAudio: ReferenceAudioBackupEntry[];
+  interactThreads: InteractThread[];
+  interactReasonLog: InteractReasonLogEntry[];
 }
 
 export interface EnrichmentBackupSummary {
@@ -97,6 +101,30 @@ export interface EnrichmentBackupSummary {
   tutorAudio: number;
   sentences: number;
   referenceAudio: number;
+  conversations: number;
+  turns: number;
+  tokens: number;
+  costUsd: number;
+  estimatedCost: boolean;
+}
+
+function threadUsageSummary(threads: readonly InteractThread[]): { conversations: number; turns: number; tokens: number; costUsd: number; estimatedCost: boolean } {
+  let turns = 0;
+  let tokens = 0;
+  let costUsd = 0;
+  let estimatedCost = false;
+  for (const thread of threads) {
+    turns += thread.turns.length;
+    for (const turn of thread.turns) {
+      for (const usage of [turn.generation?.correctionUsage, turn.generation?.replyUsage]) {
+        if (!usage) continue;
+        tokens += usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
+        costUsd += usage.costUsd ?? 0;
+        estimatedCost ||= usage.estimated === true;
+      }
+    }
+  }
+  return { conversations: threads.length, turns, tokens, costUsd, estimatedCost };
 }
 
 export interface EnrichmentBackupResult {
@@ -332,7 +360,7 @@ function validListeningExposureEvent(input: unknown): input is ListeningExposure
 }
 
 export function parseBackupManifest(input: unknown): EnrichmentBackupManifest {
-  if (!isRecord(input) || input.app !== 'mo-reader-pwa' || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, BACKUP_VERSION].includes(input.version as number)) throw new Error('El archivo no es un backup compatible de Mo Reader.');
+  if (!isRecord(input) || input.app !== 'mo-reader-pwa' || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, BACKUP_VERSION].includes(input.version as number)) throw new Error('El archivo no es un backup compatible de Mo Reader.');
   const version = Number(input.version);
   if (!Array.isArray(input.insights) || !Array.isArray(input.events) || !Array.isArray(input.audio)) throw new Error('El backup está incompleto.');
 
@@ -449,14 +477,34 @@ export function parseBackupManifest(input: unknown): EnrichmentBackupManifest {
     throw new Error('El backup contiene audios TTS dañados.');
   }
 
-  return { app: 'mo-reader-pwa', version: BACKUP_VERSION, exportedAt: nonEmptyString(input.exportedAt) ?? new Date(0).toISOString(), insights, events, audio, records, readerState, aiSettings, srs, dictionary, listening, contextualExplanations, contextualAudio, contextualActivity, collocations, collocationAudio, collocationActivity, tutorExplanations, tutorAudio, sessionTranslations, sentences, referenceAudio };
+  const interactThreads = version >= 17 && Array.isArray(input.interactThreads)
+    ? input.interactThreads.map(normalizeInteractThread).filter((thread): thread is InteractThread => thread !== null)
+    : [];
+  if (version >= 17 && (!Array.isArray(input.interactThreads) || interactThreads.length !== input.interactThreads.length)) {
+    throw new Error('El backup contiene conversaciones dañadas.');
+  }
+
+  const interactReasonLog = version >= 17 && Array.isArray(input.interactReasonLog)
+    ? input.interactReasonLog.filter((item): item is InteractReasonLogEntry =>
+      isRecord(item)
+      && typeof item.threadId === 'string'
+      && typeof item.turnId === 'string'
+      && typeof item.kind === 'string'
+      && typeof item.title === 'string'
+      && Boolean(nonEmptyString(item.createdAt)))
+    : [];
+  if (version >= 17 && (!Array.isArray(input.interactReasonLog) || interactReasonLog.length !== input.interactReasonLog.length)) {
+    throw new Error('El backup contiene patrones de corrección dañados.');
+  }
+
+  return { app: 'mo-reader-pwa', version: BACKUP_VERSION, exportedAt: nonEmptyString(input.exportedAt) ?? new Date(0).toISOString(), insights, events, audio, records, readerState, aiSettings, srs, dictionary, listening, contextualExplanations, contextualAudio, contextualActivity, collocations, collocationAudio, collocationActivity, tutorExplanations, tutorAudio, sessionTranslations, sentences, referenceAudio, interactThreads, interactReasonLog };
 }
 
 export async function getEnrichmentBackupSummary(dictionaryWords = 0): Promise<EnrichmentBackupSummary> {
   const database = await openMoReaderDatabase();
   try {
-    const transaction = database.transaction([DATABASE_STORES.wordRecords, DATABASE_STORES.wordInsights, DATABASE_STORES.insightAudio, DATABASE_STORES.contextualAudio, DATABASE_STORES.wordEvents, DATABASE_STORES.srsReviewLogs, DATABASE_STORES.collocations, DATABASE_STORES.collocationAudio, DATABASE_STORES.tutorExplanations, DATABASE_STORES.tutorAudio, DATABASE_STORES.wordReferences, DATABASE_STORES.referenceAudio], 'readonly');
-    const [records, insights, wordAudio, contextualAudio, events, reviews, collocations, collocationAudio, tutorExplanations, tutorAudio, sentences, referenceAudio] = await Promise.all([
+    const transaction = database.transaction([DATABASE_STORES.wordRecords, DATABASE_STORES.wordInsights, DATABASE_STORES.insightAudio, DATABASE_STORES.contextualAudio, DATABASE_STORES.wordEvents, DATABASE_STORES.srsReviewLogs, DATABASE_STORES.collocations, DATABASE_STORES.collocationAudio, DATABASE_STORES.tutorExplanations, DATABASE_STORES.tutorAudio, DATABASE_STORES.wordReferences, DATABASE_STORES.referenceAudio, DATABASE_STORES.interactThreads], 'readonly');
+    const [records, insights, wordAudio, contextualAudio, events, reviews, collocations, collocationAudio, tutorExplanations, tutorAudio, sentences, referenceAudio, interactThreads] = await Promise.all([
       requestResult(transaction.objectStore(DATABASE_STORES.wordRecords).count(), 'No se pudieron contar las palabras.'),
       requestResult(transaction.objectStore(DATABASE_STORES.wordInsights).count(), 'No se pudieron contar las explicaciones.'),
       requestResult(transaction.objectStore(DATABASE_STORES.insightAudio).count(), 'No se pudieron contar los audios.'),
@@ -469,8 +517,13 @@ export async function getEnrichmentBackupSummary(dictionaryWords = 0): Promise<E
       requestResult(transaction.objectStore(DATABASE_STORES.tutorAudio).count(), 'No se pudieron contar los audios del tutor.'),
       requestResult(transaction.objectStore(DATABASE_STORES.wordReferences).count(), 'No se pudieron contar las oraciones.'),
       requestResult(transaction.objectStore(DATABASE_STORES.referenceAudio).count(), 'No se pudieron contar los audios TTS.'),
+      requestResult(transaction.objectStore(DATABASE_STORES.interactThreads).getAll(), 'No se pudieron contar las conversaciones.'),
     ]);
-    return { words: Math.max(records, insights), dictionaryWords, audio: wordAudio + contextualAudio + collocationAudio + tutorAudio + referenceAudio, events, reviews, collocations, collocationAudio, tutorExplanations, tutorAudio, sentences, referenceAudio };
+    const threads = (interactThreads as Array<{ turnCount?: number; tokens?: number; costUsd?: number; estimatedCost?: boolean }>);
+    const tokens = threads.reduce((total, thread) => total + (typeof thread.tokens === 'number' ? thread.tokens : 0), 0);
+    const costUsd = threads.reduce((total, thread) => total + (typeof thread.costUsd === 'number' ? thread.costUsd : 0), 0);
+    const turns = threads.reduce((total, thread) => total + (typeof thread.turnCount === 'number' ? thread.turnCount : 0), 0);
+    return { words: Math.max(records, insights), dictionaryWords, audio: wordAudio + contextualAudio + collocationAudio + tutorAudio + referenceAudio, events, reviews, collocations, collocationAudio, tutorExplanations, tutorAudio, sentences, referenceAudio, conversations: threads.length, turns, tokens, costUsd, estimatedCost: threads.some((thread) => thread.estimatedCost === true) };
   } finally {
     database.close();
   }
@@ -496,8 +549,9 @@ export async function createEnrichmentBackup(dictionary: DictionaryIndex, onProg
       DATABASE_STORES.sessionTranslations,
       DATABASE_STORES.wordReferences,
       DATABASE_STORES.referenceAudio,
+      DATABASE_STORES.interactErrorLog,
     ], 'readonly');
-    const [insights, events, records, srsCards, srsLogs, audioEntries, contextualExplanations, contextualAudioRecords, contextualActivity, collocationSets, collocationAudioRecords, collocationActivity, tutorExplanations, tutorAudioRecords, sessionTranslations, wordReferences, referenceAudioRecords] = await Promise.all([
+    const [insights, events, records, srsCards, srsLogs, audioEntries, contextualExplanations, contextualAudioRecords, contextualActivity, collocationSets, collocationAudioRecords, collocationActivity, tutorExplanations, tutorAudioRecords, sessionTranslations, wordReferences, referenceAudioRecords, interactReasonLog] = await Promise.all([
       requestResult(readTransaction.objectStore(DATABASE_STORES.wordInsights).getAll(), 'No se pudieron leer las palabras guardadas.') as Promise<WordInsight[]>,
       requestResult(readTransaction.objectStore(DATABASE_STORES.wordEvents).getAll(), 'No se pudieron leer las estadísticas.') as Promise<WordInteractionEvent[]>,
       requestResult(readTransaction.objectStore(DATABASE_STORES.wordRecords).getAll(), 'No se pudo leer la colección de palabras.') as Promise<WordRecord[]>,
@@ -515,7 +569,9 @@ export async function createEnrichmentBackup(dictionary: DictionaryIndex, onProg
       requestResult(readTransaction.objectStore(DATABASE_STORES.sessionTranslations).getAll(), 'No se pudieron leer las traducciones locales.') as Promise<StoredSessionTranslation[]>,
       requestResult(readTransaction.objectStore(DATABASE_STORES.wordReferences).getAll(), 'No se pudieron leer las oraciones guardadas.') as Promise<SentenceReference[]>,
       requestResult(readTransaction.objectStore(DATABASE_STORES.referenceAudio).getAll(), 'No se pudieron leer los audios TTS.') as Promise<ReferenceAudioRecord[]>,
+      requestResult(readTransaction.objectStore(DATABASE_STORES.interactErrorLog).getAll(), 'No se pudieron leer los patrones de corrección.') as Promise<InteractReasonLogEntry[]>,
     ]);
+    const interactThreads = await loadAllInteractThreads();
     const audio: AudioBackupEntry[] = audioEntries.map((entry) => ({ word: entry.word, file: audioFileName(entry.word), mimeType: entry.audio.type || 'audio/mpeg' }));
     const contextualAudio: ContextualAudioBackupEntry[] = contextualAudioRecords.map((record, index) => {
       const { audio: _audio, ...metadata } = record;
@@ -542,7 +598,7 @@ export async function createEnrichmentBackup(dictionary: DictionaryIndex, onProg
     const dictionaryEntries: LexicalEntryV1[] = dictionaryToLexicalEntries(dictionary);
     if (dictionaryEntries.length < 7_000) throw new Error('El diccionario principal todavía no está completo; el backup no fue creado.');
     const exportedAt = new Date().toISOString();
-    const manifest: EnrichmentBackupManifest = { app: 'mo-reader-pwa', version: BACKUP_VERSION, exportedAt, insights, events, audio, records: records.map(normalizeWordRecord), readerState: exportReaderState(), aiSettings: loadAiSettings(), srs: { cards: srsCards.map(normalizeSrsCard), logs: srsLogs, settings: loadSrsSettings() }, dictionary: { version: 1, entries: dictionaryEntries }, listening: exportListeningData(), contextualExplanations, contextualAudio, contextualActivity: contextualActivity.map((activity) => normalizeContextualActivity(activity, activity.explanationKey)), collocations: validCollocationSets, collocationAudio: collocationAudioBackup, collocationActivity: collocationActivity.flatMap((activity) => typeof activity?.key === 'string' ? [normalizeCollocationActivity(activity, activity.key)] : []), tutorExplanations: validTutorExplanations, tutorAudio: tutorAudioBackup, sessionTranslations: (sessionTranslations as StoredSessionTranslation[]).filter((item) => item?.version === 1 && typeof item.sessionId === 'string' && Array.isArray(item.result?.segments)), sentences: validSentences, referenceAudio: referenceAudioBackup };
+    const manifest: EnrichmentBackupManifest = { app: 'mo-reader-pwa', version: BACKUP_VERSION, exportedAt, insights, events, audio, records: records.map(normalizeWordRecord), readerState: exportReaderState(), aiSettings: loadAiSettings(), srs: { cards: srsCards.map(normalizeSrsCard), logs: srsLogs, settings: loadSrsSettings() }, dictionary: { version: 1, entries: dictionaryEntries }, listening: exportListeningData(), contextualExplanations, contextualAudio, contextualActivity: contextualActivity.map((activity) => normalizeContextualActivity(activity, activity.explanationKey)), collocations: validCollocationSets, collocationAudio: collocationAudioBackup, collocationActivity: collocationActivity.flatMap((activity) => typeof activity?.key === 'string' ? [normalizeCollocationActivity(activity, activity.key)] : []), tutorExplanations: validTutorExplanations, tutorAudio: tutorAudioBackup, sessionTranslations: (sessionTranslations as StoredSessionTranslation[]).filter((item) => item?.version === 1 && typeof item.sessionId === 'string' && Array.isArray(item.result?.segments)), sentences: validSentences, referenceAudio: referenceAudioBackup, interactThreads, interactReasonLog };
 
     // El manifiesto se serializa una sola vez (sin indentación para reducir
     // pico de memoria y tamaño). Los audios se leen de IndexedDB y se vuelcan
@@ -561,7 +617,7 @@ export async function createEnrichmentBackup(dictionary: DictionaryIndex, onProg
     const sink = await createPersistentSink('application/zip');
     const archive = await buildZipArchive(sources, sink, onProgress ? (progress) => onProgress(progress.done, progress.total) : undefined);
     markBackupComplete(exportedAt);
-    return { blob: archive.blob, cleanup: archive.cleanup, summary: { words: Math.max(records.length, insights.length), dictionaryWords: dictionaryEntries.length, audio: audio.length + contextualAudio.length + collocationAudioBackup.length + tutorAudioBackup.length + referenceAudioBackup.length, events: events.length, reviews: srsLogs.length, collocations: validCollocationSets.length, collocationAudio: collocationAudioBackup.length, tutorExplanations: validTutorExplanations.length, tutorAudio: tutorAudioBackup.length, sentences: validSentences.length, referenceAudio: referenceAudioBackup.length } };
+    return { blob: archive.blob, cleanup: archive.cleanup, summary: { words: Math.max(records.length, insights.length), dictionaryWords: dictionaryEntries.length, audio: audio.length + contextualAudio.length + collocationAudioBackup.length + tutorAudioBackup.length + referenceAudioBackup.length, events: events.length, reviews: srsLogs.length, collocations: validCollocationSets.length, collocationAudio: collocationAudioBackup.length, tutorExplanations: validTutorExplanations.length, tutorAudio: tutorAudioBackup.length, sentences: validSentences.length, referenceAudio: referenceAudioBackup.length, ...threadUsageSummary(interactThreads) } };
   } finally {
     database.close();
   }
@@ -599,6 +655,12 @@ export async function restoreEnrichmentBackup(file: File, onProgress?: (done: nu
     const existingExplanations = await requestResult(database.transaction(DATABASE_STORES.contextualExplanations, 'readonly').objectStore(DATABASE_STORES.contextualExplanations).getAll(), 'No se pudieron preparar las explicaciones.') as ContextualExplanation[];
     const existingTutor = await requestResult(database.transaction(DATABASE_STORES.tutorExplanations, 'readonly').objectStore(DATABASE_STORES.tutorExplanations).getAll(), 'No se pudieron preparar las explicaciones del tutor.') as TutorExplanationRecord[];
     const existingReferences = await requestResult(database.transaction(DATABASE_STORES.wordReferences, 'readonly').objectStore(DATABASE_STORES.wordReferences).getAll(), 'No se pudieron preparar las oraciones.') as SentenceReference[];
+    const existingThreads = await requestResult(database.transaction(DATABASE_STORES.interactThreads, 'readonly').objectStore(DATABASE_STORES.interactThreads).getAll(), 'No se pudieron preparar las conversaciones.') as InteractThread[];
+    const currentThreads = new Map(existingThreads.map((thread) => normalizeInteractThread(thread)).filter((thread): thread is InteractThread => thread !== null).map((thread) => [thread.id, thread]));
+    const threadsToSave = manifest.interactThreads.filter((thread) => {
+      const current = currentThreads.get(thread.id);
+      return !current || thread.updatedAt >= current.updatedAt;
+    });
     const currentReferences = new Map(existingReferences.filter(isSentenceReference).map((reference) => [reference.id, reference]));
     const currentInsights = new Map(existingInsights.map((insight) => [insight.word.trim(), insight]));
     const currentExplanations = new Map(existingExplanations.map((explanation) => [`${explanation.fragment.trim()}\u0000${explanation.targetWord?.trim() ?? ''}`, explanation]));
@@ -695,6 +757,7 @@ export async function restoreEnrichmentBackup(file: File, onProgress?: (done: nu
         DATABASE_STORES.sessionTranslations,
         DATABASE_STORES.wordReferences,
         DATABASE_STORES.sessionSentenceIndex,
+        DATABASE_STORES.interactErrorLog,
       ], 'readwrite');
       if (manifest.dictionary) transaction.objectStore(DATABASE_STORES.appMeta).put(manifest.dictionary, BACKUP_DICTIONARY_KEY);
       for (const insight of manifest.insights) {
@@ -745,17 +808,25 @@ export async function restoreEnrichmentBackup(file: File, onProgress?: (done: nu
       }
       for (const log of manifest.srs?.logs ?? []) transaction.objectStore(DATABASE_STORES.srsReviewLogs).put(log, log.id);
       for (const translation of manifest.sessionTranslations ?? []) transaction.objectStore(DATABASE_STORES.sessionTranslations).put(translation, translation.sessionId);
+      // Clave estable para que restaurar dos veces el mismo backup no duplique patrones.
+      for (const entry of manifest.interactReasonLog) {
+        const { id: _id, ...pattern } = entry;
+        transaction.objectStore(DATABASE_STORES.interactErrorLog).put(pattern, `${entry.threadId}:${entry.turnId}:${entry.kind}:${entry.title}`);
+      }
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error ?? new Error('No se pudo restaurar el backup.'));
       transaction.onabort = () => reject(transaction.error ?? new Error('La restauración fue cancelada.'));
     });
+    // Las conversaciones se escriben con el esquema normalizado (metadatos +
+    // turnos), reemplazando los turnos existentes para no dejar restos.
+    for (const thread of threadsToSave) await saveInteractThread(thread);
     if (manifest.readerState) restoreReaderState(manifest.readerState);
     if (manifest.aiSettings) saveAiSettings(manifest.aiSettings);
     if (manifest.srs) saveSrsSettings(manifest.srs.settings);
     if (manifest.listening) restoreListeningData(manifest.listening);
     markBackupComplete();
     onProgress?.(totalAudio, totalAudio);
-    return { words: importedRecords.length, dictionaryWords: manifest.dictionary?.entries.length ?? 0, audio: manifest.audio.length + manifest.contextualAudio.length + manifest.collocationAudio.length + manifest.tutorAudio.length + manifest.referenceAudio.length, events: manifest.events.length, reviews: manifest.srs?.logs.length ?? 0, collocations: manifest.collocations.length, collocationAudio: manifest.collocationAudio.length, tutorExplanations: manifest.tutorExplanations.length, tutorAudio: manifest.tutorAudio.length, sentences: manifest.sentences.length, referenceAudio: manifest.referenceAudio.length };
+    return { words: importedRecords.length, dictionaryWords: manifest.dictionary?.entries.length ?? 0, audio: manifest.audio.length + manifest.contextualAudio.length + manifest.collocationAudio.length + manifest.tutorAudio.length + manifest.referenceAudio.length, events: manifest.events.length, reviews: manifest.srs?.logs.length ?? 0, collocations: manifest.collocations.length, collocationAudio: manifest.collocationAudio.length, tutorExplanations: manifest.tutorExplanations.length, tutorAudio: manifest.tutorAudio.length, sentences: manifest.sentences.length, referenceAudio: manifest.referenceAudio.length, ...threadUsageSummary(manifest.interactThreads) };
   } finally {
     database.close();
   }
@@ -774,7 +845,7 @@ export async function verifyEnrichmentBackup(file: File): Promise<EnrichmentBack
   for (const item of manifest.tutorAudio) if (!scanned.names.has(item.file)) missing.push(item.key);
   for (const item of manifest.referenceAudio) if (!scanned.names.has(item.file)) missing.push(item.key);
   if (missing.length) throw new Error(`El backup está incompleto: faltan ${missing.length} audios.`);
-  return { words: Math.max(manifest.records.length, manifest.insights.length), dictionaryWords: manifest.dictionary?.entries.length ?? 0, audio: manifest.audio.length + manifest.contextualAudio.length + manifest.collocationAudio.length + manifest.tutorAudio.length + manifest.referenceAudio.length, events: manifest.events.length, reviews: manifest.srs?.logs.length ?? 0, collocations: manifest.collocations.length, collocationAudio: manifest.collocationAudio.length, tutorExplanations: manifest.tutorExplanations.length, tutorAudio: manifest.tutorAudio.length, sentences: manifest.sentences.length, referenceAudio: manifest.referenceAudio.length };
+  return { words: Math.max(manifest.records.length, manifest.insights.length), dictionaryWords: manifest.dictionary?.entries.length ?? 0, audio: manifest.audio.length + manifest.contextualAudio.length + manifest.collocationAudio.length + manifest.tutorAudio.length + manifest.referenceAudio.length, events: manifest.events.length, reviews: manifest.srs?.logs.length ?? 0, collocations: manifest.collocations.length, collocationAudio: manifest.collocationAudio.length, tutorExplanations: manifest.tutorExplanations.length, tutorAudio: manifest.tutorAudio.length, sentences: manifest.sentences.length, referenceAudio: manifest.referenceAudio.length, ...threadUsageSummary(manifest.interactThreads) };
 }
 
 function putValue(database: IDBDatabase, store: string, value: unknown, key: IDBValidKey): Promise<void> {

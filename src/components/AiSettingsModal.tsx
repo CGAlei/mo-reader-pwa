@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AiSecrets, AiSettings } from '../domain/enrichment';
-import { maskSecret } from '../domain/enrichment';
+import { EMPTY_AI_SECRETS, maskSecret } from '../domain/enrichment';
+import { clearAiSecretsDraft, loadAiSecretsDraft, saveAiSecretsDraft } from '../services/ai-secrets-draft';
 import { listAdultMandarinVoices, type AzureVoice } from '../services/azure-speech';
 import { getOpenRouterKeyInfo, testConfiguredOpenRouterModels, type OpenRouterKeyInfo } from '../services/openrouter';
 import { createEnrichmentBackup, getEnrichmentBackupSummary, restoreEnrichmentBackup, verifyEnrichmentBackup, type EnrichmentBackupSummary } from '../services/enrichment-backup';
@@ -20,6 +21,8 @@ import { AUTO_SUBTITLE_FONT_SIZE, DEFAULT_SUBTITLE_FONT_SIZE, MAX_SUBTITLE_FONT_
 interface AiSettingsModalProps {
   initialSettings: AiSettings;
   initialSecrets: AiSecrets;
+  initialSecretsSavedAt: string | null;
+  secretsError?: string;
   initialSessionListeningPreview: boolean;
   dictionary: DictionaryIndex;
   subtitleColor: string;
@@ -28,7 +31,18 @@ interface AiSettingsModalProps {
   onSubtitleFontSizeChange(size: number): void;
   onClose(): void;
   onSave(settings: AiSettings, secrets: AiSecrets, sessionListeningPreview: boolean): Promise<void>;
+  onClearSecrets(): Promise<void>;
+  onRetrySecrets(): void;
   onDataRestored(): void;
+}
+
+function mergeSecrets(base: AiSecrets, draft: AiSecrets | null): AiSecrets {
+  if (!draft) return base;
+  return {
+    openRouterApiKey: draft.openRouterApiKey || base.openRouterApiKey,
+    azureSpeechApiKey: draft.azureSpeechApiKey || base.azureSpeechApiKey,
+    elevenLabsApiKey: draft.elevenLabsApiKey || base.elevenLabsApiKey,
+  };
 }
 
 const AZURE_VOICES: AzureVoice[] = [
@@ -39,14 +53,17 @@ const AZURE_VOICES: AzureVoice[] = [
   { shortName: 'zh-CN-YunyangNeural', displayName: 'Yunyang', gender: 'Male', styles: [] },
 ];
 
-export function AiSettingsModal({ initialSettings, initialSecrets, initialSessionListeningPreview, dictionary, subtitleColor, onSubtitleColorChange, subtitleFontSize, onSubtitleFontSizeChange, onClose, onSave, onDataRestored }: AiSettingsModalProps) {
+export function AiSettingsModal({ initialSettings, initialSecrets, initialSecretsSavedAt, secretsError, initialSessionListeningPreview, dictionary, subtitleColor, onSubtitleColorChange, subtitleFontSize, onSubtitleFontSizeChange, onClose, onSave, onClearSecrets, onRetrySecrets, onDataRestored }: AiSettingsModalProps) {
   const backupInputRef = useRef<HTMLInputElement>(null);
   const verifyInputRef = useRef<HTMLInputElement>(null);
   const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
   const [serverVersion, setServerVersion] = useState<string | null>(null);
   const [installedVersion, setInstalledVersion] = useState<string | null>(null);
   const [settings, setSettings] = useState(initialSettings);
-  const [secrets, setSecrets] = useState(initialSecrets);
+  const [restoredDraft] = useState(() => loadAiSecretsDraft());
+  const [secrets, setSecrets] = useState<AiSecrets>(() => mergeSecrets(initialSecrets, restoredDraft));
+  const [storedSecrets, setStoredSecrets] = useState(initialSecrets);
+  const [draftPending, setDraftPending] = useState(Boolean(restoredDraft));
   const [sessionListeningPreview, setSessionListeningPreview] = useState(initialSessionListeningPreview);
   const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
   const [showAzureKey, setShowAzureKey] = useState(false);
@@ -58,7 +75,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
   const [elevenLabsVoices, setElevenLabsVoices] = useState<ElevenLabsVoice[]>(() => initialSettings.elevenLabsVoiceId ? [{ voiceId: initialSettings.elevenLabsVoiceId, name: initialSettings.elevenLabsVoiceName || 'Voz guardada', category: 'saved', previewUrl: null }] : []);
   const [generationTab, setGenerationTab] = useState<'words' | 'context'>('words');
   const [ttsTab, setTtsTab] = useState<'azure' | 'elevenlabs'>('elevenlabs');
-  const [backupSummary, setBackupSummary] = useState<EnrichmentBackupSummary>({ words: 0, dictionaryWords: dictionary.size, audio: 0, events: 0, reviews: 0, collocations: 0, collocationAudio: 0, tutorExplanations: 0, tutorAudio: 0, sentences: 0, referenceAudio: 0 });
+  const [backupSummary, setBackupSummary] = useState<EnrichmentBackupSummary>({ words: 0, dictionaryWords: dictionary.size, audio: 0, events: 0, reviews: 0, collocations: 0, collocationAudio: 0, tutorExplanations: 0, tutorAudio: 0, sentences: 0, referenceAudio: 0, conversations: 0, turns: 0, tokens: 0, costUsd: 0, estimatedCost: false });
   const [transferring, setTransferring] = useState<'export' | 'import' | 'verify' | null>(null);
   const [cleaningReferences, setCleaningReferences] = useState(false);
   const [driveBusy, setDriveBusy] = useState(false);
@@ -75,6 +92,11 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
     window.addEventListener('keydown', onKeyDown);
     return () => { window.removeEventListener('keydown', onKeyDown); voicePreviewRef.current?.pause(); };
   }, [onClose]);
+
+  useEffect(() => {
+    setStoredSecrets(initialSecrets);
+    if (!draftPending) setSecrets(initialSecrets);
+  }, [initialSecrets, draftPending]);
 
   useEffect(() => {
     void getEnrichmentBackupSummary(dictionary.size).then(setBackupSummary).catch(() => undefined);
@@ -109,10 +131,43 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
   async function pasteSecret(key: keyof AiSecrets): Promise<void> {
     try {
       const value = await navigator.clipboard.readText();
-      setSecrets((current) => ({ ...current, [key]: value.trim() }));
+      updateSecret(key, value.trim());
       setStatus('Clave pegada. Guarda para conservarla.');
     } catch {
       setStatus('Chrome no permitió leer el portapapeles. Mantén pulsado el campo y usa Pegar.');
+    }
+  }
+
+  function updateSecret(key: keyof AiSecrets, value: string): void {
+    const next = { ...secrets, [key]: value };
+    setSecrets(next);
+    // El borrador guarda solo lo que difiere de lo ya almacenado: así no
+    // resucita claves viejas que el usuario quiso reemplazar.
+    const draft: AiSecrets = {
+      openRouterApiKey: next.openRouterApiKey !== storedSecrets.openRouterApiKey ? next.openRouterApiKey : '',
+      azureSpeechApiKey: next.azureSpeechApiKey !== storedSecrets.azureSpeechApiKey ? next.azureSpeechApiKey : '',
+      elevenLabsApiKey: next.elevenLabsApiKey !== storedSecrets.elevenLabsApiKey ? next.elevenLabsApiKey : '',
+    };
+    saveAiSecretsDraft(draft);
+    setDraftPending(Boolean(draft.openRouterApiKey || draft.azureSpeechApiKey || draft.elevenLabsApiKey));
+  }
+
+  async function clearCredentials(): Promise<void> {
+    if (!window.confirm('¿Borrar las credenciales guardadas de este dispositivo? Tendrás que ingresarlas de nuevo.')) return;
+    setSaving(true);
+    setStatus('');
+    try {
+      await onClearSecrets();
+      clearAiSecretsDraft();
+      setDraftPending(false);
+      setSecrets({ ...EMPTY_AI_SECRETS });
+      setOpenRouterAccount(null);
+      setElevenLabsAccount(null);
+      setStatus('Credenciales borradas. Ingresa las nuevas y guarda.');
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : 'No se pudieron borrar las credenciales.');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -121,6 +176,8 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
     setStatus('');
     try {
       await onSave(settings, secrets, sessionListeningPreview);
+      clearAiSecretsDraft();
+      setDraftPending(false);
       setStatus('Configuración guardada en este dispositivo.');
     } catch (reason) {
       setStatus(reason instanceof Error ? reason.message : 'No se pudo guardar la configuración.');
@@ -362,6 +419,16 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
     }
   }
 
+  const hasStoredSecrets = Boolean(storedSecrets.openRouterApiKey || storedSecrets.azureSpeechApiKey || storedSecrets.elevenLabsApiKey);
+  const savedAtLabel = initialSecretsSavedAt
+    ? new Date(initialSecretsSavedAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })
+    : null;
+  const credentialsStatus = settings.credentialStorage === 'session'
+    ? 'Solo durante esta sesión: las claves no se guardan al cerrar.'
+    : hasStoredSecrets
+      ? `Guardadas en este dispositivo${savedAtLabel ? ` · ${savedAtLabel}` : ''}.`
+      : 'No hay credenciales guardadas en este dispositivo.';
+
   return (
     <div className="settings-backdrop" role="presentation" onClick={onClose}>
       <section className="ai-settings" role="dialog" aria-modal="true" aria-labelledby="ai-settings-title" onClick={(event) => event.stopPropagation()}>
@@ -386,7 +453,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
                 <label>Modelo de respaldo<select value={settings.openRouterContextFallbackModel} onChange={(event) => setSettings({ ...settings, openRouterContextFallbackModel: event.currentTarget.value })}><option value="">Sin respaldo · mostrar el error</option>{TEXT_MODELS.map((model) => <option value={model.id} key={model.id}>{model.label}</option>)}</select></label>
               </>}
             </div>
-            <label>API key de OpenRouter<div className="secret-row"><input type={showOpenRouterKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={secrets.openRouterApiKey} placeholder={maskSecret(initialSecrets.openRouterApiKey)} onChange={(event) => setSecrets({ ...secrets, openRouterApiKey: event.currentTarget.value })}/><button type="button" onClick={() => void pasteSecret('openRouterApiKey')}>Pegar</button><button type="button" onPointerDown={() => setShowOpenRouterKey(true)} onPointerUp={() => setShowOpenRouterKey(false)} onPointerCancel={() => setShowOpenRouterKey(false)} aria-label="Mostrar clave de OpenRouter">👁</button></div></label>
+            <label>API key de OpenRouter<div className="secret-row"><input type={showOpenRouterKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={secrets.openRouterApiKey} placeholder={maskSecret(storedSecrets.openRouterApiKey)} onChange={(event) => updateSecret('openRouterApiKey', event.currentTarget.value)}/><button type="button" onClick={() => void pasteSecret('openRouterApiKey')}>Pegar</button><button type="button" onPointerDown={() => setShowOpenRouterKey(true)} onPointerUp={() => setShowOpenRouterKey(false)} onPointerCancel={() => setShowOpenRouterKey(false)} aria-label="Mostrar clave de OpenRouter">👁</button></div></label>
             <button className="connection-test" type="button" disabled={testing !== null} onClick={() => void testOpenRouter()}>{testing === 'openrouter' ? 'Comprobando modelos…' : 'Comprobar modelos de OpenRouter'}</button>
             {openRouterAccount && <div className="provider-account" role="status">
               <strong>{openRouterAccount.limitRemaining === null ? 'Clave activa' : `USD ${openRouterAccount.limitRemaining.toFixed(2)} disponibles`}</strong>
@@ -406,7 +473,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
                 <label>Voz<select value={settings.azureVoice} onChange={(event) => setSettings({ ...settings, azureVoice: event.currentTarget.value })}>{voices.map((voice) => <option value={voice.shortName} key={voice.shortName}>{voice.displayName} · {voice.gender === 'Male' ? 'masculina' : 'femenina'}</option>)}</select></label>
                 <label>Estilo<select value={settings.azureStyle} onChange={(event) => setSettings({ ...settings, azureStyle: event.currentTarget.value })}><option value="calm">Calm</option><option value="chat">Chat</option><option value="assistant">Assistant</option><option value="">Neutral</option></select></label>
                 <label>Velocidad<select value={settings.azureSpeed} onChange={(event) => setSettings({ ...settings, azureSpeed: Number(event.currentTarget.value) })}><option value="1.2">Rápido · 1.2×</option><option value="1">Normal · 1×</option><option value="0.9">Despacio · 0.9×</option><option value="0.8">Lento · 0.8×</option></select></label>
-                <label className="tts-full-row">API key de Azure Speech<div className="secret-row"><input type={showAzureKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={secrets.azureSpeechApiKey} placeholder={maskSecret(initialSecrets.azureSpeechApiKey)} onChange={(event) => setSecrets({ ...secrets, azureSpeechApiKey: event.currentTarget.value })}/><button type="button" onClick={() => void pasteSecret('azureSpeechApiKey')}>Pegar</button><button type="button" onPointerDown={() => setShowAzureKey(true)} onPointerUp={() => setShowAzureKey(false)} onPointerCancel={() => setShowAzureKey(false)} aria-label="Mostrar clave de Azure Speech">👁</button></div></label>
+                <label className="tts-full-row">API key de Azure Speech<div className="secret-row"><input type={showAzureKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={secrets.azureSpeechApiKey} placeholder={maskSecret(storedSecrets.azureSpeechApiKey)} onChange={(event) => updateSecret('azureSpeechApiKey', event.currentTarget.value)}/><button type="button" onClick={() => void pasteSecret('azureSpeechApiKey')}>Pegar</button><button type="button" onPointerDown={() => setShowAzureKey(true)} onPointerUp={() => setShowAzureKey(false)} onPointerCancel={() => setShowAzureKey(false)} aria-label="Mostrar clave de Azure Speech">👁</button></div></label>
                 <button className="connection-test tts-full-row" type="button" disabled={testing !== null} onClick={() => void testAzure()}>{testing === 'azure' ? 'Cargando voces…' : 'Probar Azure y cargar voces'}</button>
                 <p className="provider-account-note tts-full-row">Azure informa el consumo desde su portal; esta clave solo permite comprobar el servicio.</p>
               </> : <>
@@ -416,7 +483,7 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
                 <label>Estabilidad · {Math.round(settings.elevenLabsStability * 100)}%<input type="range" min="0" max="1" step="0.05" value={settings.elevenLabsStability} onChange={(event) => setSettings({ ...settings, elevenLabsStability: Number(event.currentTarget.value) })}/></label>
                 <label>Fidelidad · {Math.round(settings.elevenLabsSimilarity * 100)}%<input type="range" min="0" max="1" step="0.05" value={settings.elevenLabsSimilarity} onChange={(event) => setSettings({ ...settings, elevenLabsSimilarity: Number(event.currentTarget.value) })}/></label>
                 <button className="connection-test" type="button" disabled={!settings.elevenLabsVoiceId} onClick={previewElevenLabsVoice}>Escuchar muestra</button>
-                <label className="tts-full-row">API key de ElevenLabs<div className="secret-row"><input type={showElevenLabsKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={secrets.elevenLabsApiKey} placeholder={maskSecret(initialSecrets.elevenLabsApiKey)} onChange={(event) => setSecrets({ ...secrets, elevenLabsApiKey: event.currentTarget.value })}/><button type="button" onClick={() => void pasteSecret('elevenLabsApiKey')}>Pegar</button><button type="button" onPointerDown={() => setShowElevenLabsKey(true)} onPointerUp={() => setShowElevenLabsKey(false)} onPointerCancel={() => setShowElevenLabsKey(false)} aria-label="Mostrar clave de ElevenLabs">👁</button></div></label>
+                <label className="tts-full-row">API key de ElevenLabs<div className="secret-row"><input type={showElevenLabsKey ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={secrets.elevenLabsApiKey} placeholder={maskSecret(storedSecrets.elevenLabsApiKey)} onChange={(event) => updateSecret('elevenLabsApiKey', event.currentTarget.value)}/><button type="button" onClick={() => void pasteSecret('elevenLabsApiKey')}>Pegar</button><button type="button" onPointerDown={() => setShowElevenLabsKey(true)} onPointerUp={() => setShowElevenLabsKey(false)} onPointerCancel={() => setShowElevenLabsKey(false)} aria-label="Mostrar clave de ElevenLabs">👁</button></div></label>
                 <button className="connection-test tts-full-row" type="button" disabled={testing !== null} onClick={() => void testElevenLabs()}>{testing === 'elevenlabs' ? 'Cargando voces…' : 'Probar ElevenLabs y cargar voces'}</button>
                 {elevenLabsAccount && <div className="provider-account tts-full-row" role="status">
                   <strong>{elevenLabsAccount.creditsRemaining.toLocaleString('es')} créditos disponibles</strong>
@@ -497,14 +564,23 @@ export function AiSettingsModal({ initialSettings, initialSecrets, initialSessio
             {jiebaDiagnostic && <div className={jiebaDiagnostic.available ? 'jieba-result success' : 'jieba-result error'} role="status"><strong>{jiebaDiagnostic.available ? 'Jieba funciona correctamente' : 'Jieba no está disponible'}</strong><span>{jiebaDiagnostic.message}</span></div>}
           </section>
 
-          <section className="settings-group compact-group">
+          <section className="settings-group compact-group credentials-group">
             <label>Credenciales<select value={settings.credentialStorage} onChange={(event) => setSettings({ ...settings, credentialStorage: event.currentTarget.value as AiSettings['credentialStorage'] })}><option value="device">Recordar en este dispositivo</option><option value="session">Solo durante esta sesión</option></select></label>
+            <p className={secretsError ? 'credentials-status is-error' : 'credentials-status'} role={secretsError ? 'alert' : 'status'}>
+              {secretsError ? `No se pudieron leer las credenciales guardadas: ${secretsError}` : credentialsStatus}
+            </p>
+            {draftPending && <p className="credentials-draft">Hay claves escritas en esta pestaña que todavía no se guardaron. Sobreviven a una recarga y se descartan al cerrar la pestaña.</p>}
+            <div className="credentials-actions">
+              <button type="button" className="credentials-clear" disabled={saving} onClick={() => void clearCredentials()}>Borrar credenciales guardadas</button>
+              {secretsError && <button type="button" className="credentials-retry" onClick={onRetrySecrets}>Reintentar lectura</button>}
+            </div>
             <p>Las claves no se incluirán en el diccionario, estadísticas ni exportaciones.</p>
           </section>
 
           <section className="settings-group backup-group">
-            <div className="settings-group-heading"><strong>Datos y backup</strong><span>{backupSummary.words} palabras · {backupSummary.audio} audios · {backupSummary.reviews} repasos</span></div>
+            <div className="settings-group-heading"><strong>Datos y backup</strong><span>{backupSummary.words} palabras · {backupSummary.audio} audios · {backupSummary.conversations} conversaciones</span></div>
             <p className="backup-storage-note">Incluye {backupSummary.sentences} oraciones de contexto ({backupSummary.referenceAudio} audios TTS), {backupSummary.collocations} palabras con combinaciones ({backupSummary.collocationAudio} audios) y {backupSummary.tutorExplanations} explicaciones del tutor ({backupSummary.tutorAudio} audios).</p>
+            <p className="backup-storage-note">Conversaciones: {backupSummary.conversations} · {backupSummary.turns} turnos · {backupSummary.tokens.toLocaleString('es')} tokens · USD {backupSummary.costUsd.toFixed(4)}{backupSummary.estimatedCost ? ' (estimado)' : ''}.</p>
             <p>El ZIP contiene un único JSON con palabras generadas, favoritos, estadísticas, progreso de lectura, tarjetas, repaso, historial de escucha y configuración, más los audios TTS. Nunca incluye tus API keys.</p>
             <p className={backupStatus.pendingChanges ? 'backup-pending' : 'backup-current'}>{backupStatus.pendingChanges ? `${backupStatus.pendingChanges} cambios sin respaldar` : backupStatus.lastBackupAt ? `Backup actualizado · ${new Date(backupStatus.lastBackupAt).toLocaleDateString()}` : 'Todavía no se creó un backup'}</p>
             {storageEstimate && <p className="backup-storage-note">Uso local: {formatBytes(storageEstimate.usage)} de {formatBytes(storageEstimate.quota)} disponibles.</p>}

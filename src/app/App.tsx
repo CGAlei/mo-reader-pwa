@@ -7,6 +7,7 @@ import { UiIcon } from '../components/UiIcon';
 import { PlaybackTimeline } from '../components/PlaybackTimeline';
 import { KaraokePerformanceMonitor } from '../components/KaraokePerformanceMonitor';
 import { ContextualExplanationScreen } from '../components/ContextualExplanationScreen';
+import { InteractScreen } from '../components/InteractScreen';
 
 // Los modales solo se usan bajo demanda: cargarlos en diferido reduce el
 // JavaScript inicial, clave en tablets de gama baja.
@@ -39,7 +40,7 @@ import { EMPTY_AI_SECRETS, type AiSecrets, type AiSettings, type WordCollectionS
 import type { SrsCardRecord, SrsRating, SrsSettings } from '../domain/srs';
 import { buildSessionListeningQueue } from '../domain/listening';
 import { looksCharacterSegmented, segmentChineseWordTimingsWithJieba } from '../domain/chinese-segmentation';
-import { loadAiSecrets, loadAiSettings, saveAiSecrets, saveAiSettings } from '../services/ai-settings';
+import { clearAiSecrets, loadAiSecrets, loadAiSecretsSavedAt, loadAiSettings, mergeAiSecrets, saveAiSettings } from '../services/ai-settings';
 import { clearLibraryPointers, loadDirectoryHandle, saveDirectoryHandle, saveLibraryPaths } from '../services/directory-persistence';
 import { collectDirectoryFileHandles, directoryPermissionStatus, ensureDirectoryPermission, filesFromInput, libraryFilesFromHandleReferences, libraryFilesFromPaths, materializeLibraryFile, normalizeLibraryPath, pickDirectoryHandle, requestDirectoryPermission, supportsDirectoryPicker, walkDirectoryReport, writeGeneratedSession, writeSessionTranslation, writeTranslationToSessionFolder, type FileSystemDirectoryHandleLike, type LibraryFileHandleReference } from '../services/filesystem';
 import { withTimeout } from '../services/async';
@@ -82,7 +83,7 @@ import { generateReferenceAudio } from '../services/reference-audio-generation';
 import { validateUploadedSessionAudio } from '../services/audio-validation';
 import bundledLexiconText from '../assets/lexicon-core.v1.jsonl?raw';
 
-const DEFAULT_PREFERENCES = { speed: 1, volume: 1, fontSize: 34, fontFamily: 'Taipei', showSubtitles: true, showSavedWords: false, sessionListeningPreview: false, theme: 'sage-mist', effects: 'full', controlsMode: 'compact' as const, subtitleColor: DEFAULT_SUBTITLE_COLOR, subtitleFontSize: AUTO_SUBTITLE_FONT_SIZE };
+const DEFAULT_PREFERENCES = { speed: 1, volume: 1, fontSize: 34, fontFamily: 'Taipei', showSubtitles: true, showSavedWords: false, showTones: true, sessionListeningPreview: false, theme: 'sage-mist', effects: 'full', controlsMode: 'compact' as const, subtitleColor: DEFAULT_SUBTITLE_COLOR, subtitleFontSize: AUTO_SUBTITLE_FONT_SIZE };
 const KARAOKE_SAMPLE_INTERVAL_MS = 32;
 const TAP_DELAY_MS = 260;
 const INITIAL_WORD_COUNT = 800;
@@ -232,6 +233,7 @@ export function App() {
   const wordModalStackRef = useRef<string[]>([]);
   const collectionHistoryRef = useRef(false);
   const reviewHistoryRef = useRef(false);
+  const interactHistoryRef = useRef(false);
   const wordModalWordRef = useRef<string | null>(null);
   const wordModalContextRef = useRef('');
   const insightAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -337,6 +339,7 @@ export function App() {
   const [volume, setVolume] = useState(initialPreferences.volume);
   const [showSubtitles, setShowSubtitles] = useState(initialPreferences.showSubtitles);
   const [showSavedWords, setShowSavedWords] = useState(initialPreferences.showSavedWords);
+  const [showTones, setShowTones] = useState(initialPreferences.showTones);
   const [sessionListeningPreview, setSessionListeningPreview] = useState(initialPreferences.sessionListeningPreview);
   const [fontSize, setFontSize] = useState(initialPreferences.fontSize);
   const [fontFamily, setFontFamily] = useState(initialPreferences.fontFamily);
@@ -383,7 +386,9 @@ export function App() {
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [aiSettings, setAiSettings] = useState<AiSettings>(initialAiSettings);
   const [aiSecrets, setAiSecrets] = useState<AiSecrets>({ ...EMPTY_AI_SECRETS });
-  const [screen, setScreen] = useState<'reader' | 'words' | 'review' | 'session-listening' | 'explanations'>('reader');
+  const [aiSecretsSavedAt, setAiSecretsSavedAt] = useState<string | null>(null);
+  const [aiSecretsError, setAiSecretsError] = useState('');
+  const [screen, setScreen] = useState<'reader' | 'words' | 'review' | 'interact' | 'session-listening' | 'explanations'>('reader');
   const [sessionPreviewRecords, setSessionPreviewRecords] = useState<WordRecord[]>([]);
   const [wordRecords, setWordRecords] = useState<WordRecord[]>([]);
   const [wordRecordsLoading, setWordRecordsLoading] = useState(false);
@@ -430,6 +435,18 @@ export function App() {
     }
     return merged;
   }, [dictionary, restoredDictionary, wordRecords]);
+  const lexiconPinyin = useMemo(() => {
+    const entries = new Map<string, string>();
+    const addReviewed = (source: DictionaryIndex) => {
+      for (const [hanzi, entry] of source) {
+        if (entry.lexicalStatus === 'reviewed' && entry.pinyin.trim()) entries.set(hanzi, entry.pinyin);
+      }
+    };
+    addReviewed(BUNDLED_DICTIONARY);
+    addReviewed(restoredDictionary);
+    addReviewed(dictionary);
+    return entries;
+  }, [dictionary, restoredDictionary]);
   const wordModalCharacterMatches = useMemo(() => {
     if (!wordModalEntry) return [];
     return findCharacterMatches({
@@ -585,14 +602,14 @@ export function App() {
   }, [activeSession]);
 
   useEffect(() => {
-    savePreferences({ speed, volume, fontSize, fontFamily, showSubtitles, showSavedWords, sessionListeningPreview, theme, effects, controlsMode, subtitleColor, subtitleFontSize });
+    savePreferences({ speed, volume, fontSize, fontFamily, showSubtitles, showSavedWords, showTones, sessionListeningPreview, theme, effects, controlsMode, subtitleColor, subtitleFontSize });
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.effects = effects;
     document.documentElement.dataset.subtitle = subtitleColor;
     const subtitleCss = subtitleFontCss(subtitleFontSize);
     if (subtitleCss) document.documentElement.style.setProperty('--subtitle-font-size', subtitleCss);
     else document.documentElement.style.removeProperty('--subtitle-font-size');
-  }, [controlsMode, effects, fontFamily, fontSize, sessionListeningPreview, showSavedWords, showSubtitles, speed, theme, volume, subtitleColor, subtitleFontSize]);
+  }, [controlsMode, effects, fontFamily, fontSize, sessionListeningPreview, showSavedWords, showSubtitles, showTones, speed, theme, volume, subtitleColor, subtitleFontSize]);
 
   useEffect(() => {
     const refresh = () => setBackupStatus(getBackupStatus());
@@ -609,13 +626,24 @@ export function App() {
     if (!aiSettingsOpen) setBackupStatus(getBackupStatus());
   }, [aiSettingsOpen]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void loadAiSecrets(aiSettings.credentialStorage).then((secrets) => {
-      if (!cancelled) setAiSecrets(secrets);
-    }).catch((reason: unknown) => console.warn('[Mo Reader] No se pudieron cargar las credenciales locales.', reason));
-    return () => { cancelled = true; };
+  const reloadAiSecrets = useCallback(async () => {
+    setAiSecretsError('');
+    try {
+      const storage = aiSettings.credentialStorage;
+      const secrets = await loadAiSecrets(storage);
+      const savedAt = storage === 'device' ? await loadAiSecretsSavedAt() : null;
+      setAiSecrets(secrets);
+      setAiSecretsSavedAt(savedAt);
+    } catch (reason) {
+      setAiSecrets({ ...EMPTY_AI_SECRETS });
+      setAiSecretsSavedAt(null);
+      setAiSecretsError(reason instanceof Error ? reason.message : 'No se pudieron cargar las credenciales guardadas.');
+    }
   }, [aiSettings.credentialStorage]);
+
+  useEffect(() => {
+    void reloadAiSecrets();
+  }, [reloadAiSecrets]);
 
   const refreshTutorArtifacts = useCallback(async () => {
     try {
@@ -1222,6 +1250,21 @@ export function App() {
     else setScreen('reader');
   }, []);
 
+  const openInteract = useCallback(() => {
+    captureReaderPosition();
+    audioRef.current?.pause();
+    stopInsightAudio();
+    setLibraryOpen(false);
+    window.history.pushState({ moReaderInteract: true }, '');
+    interactHistoryRef.current = true;
+    setScreen('interact');
+  }, [captureReaderPosition, stopInsightAudio]);
+
+  const closeInteract = useCallback(() => {
+    if (interactHistoryRef.current) window.history.back();
+    else setScreen('reader');
+  }, []);
+
   useEffect(() => {
     if (screen !== 'words') return;
     const onPopState = () => {
@@ -1238,6 +1281,18 @@ export function App() {
     if (screen !== 'review') return;
     const onPopState = () => {
       reviewHistoryRef.current = false;
+      stopInsightAudio();
+      setScreen('reader');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [screen, stopInsightAudio]);
+
+  useEffect(() => {
+    if (screen !== 'interact') return;
+    const onPopState = () => {
+      if (wordModalHistoryRef.current) return;
+      interactHistoryRef.current = false;
       stopInsightAudio();
       setScreen('reader');
     };
@@ -1402,7 +1457,6 @@ export function App() {
         if (catalog) {
           // Caché: no se recorre nada al abrir. El recorrido completo queda
           // reservado a “Releer carpeta actual” o a elegir otra biblioteca.
-          setLibraryNotice('Lista recordada. Usá “Releer carpeta actual” para buscar sesiones nuevas.');
           const cachedSessions = catalogToSessions(catalog, () => storedDirectoryRef.current);
           applyLibraryNavigation(cachedSessions, catalog.libraryId, catalog.libraryName);
           const lastSession = cachedSessions.find((session) => session.id === getLastSessionId());
@@ -2715,11 +2769,8 @@ export function App() {
   }, [activeSession, effectiveDictionary, parsed, presentWordModal]);
 
   const openAiSettings = useCallback(() => {
-    void loadAiSecrets(aiSettings.credentialStorage).then((secrets) => {
-      setAiSecrets(secrets);
-      setAiSettingsOpen(true);
-    }).catch(() => setAiSettingsOpen(true));
-  }, [aiSettings.credentialStorage]);
+    void reloadAiSecrets().finally(() => setAiSettingsOpen(true));
+  }, [reloadAiSecrets]);
 
   const generateReferenceTts = useCallback(async (reference: SentenceReference) => {
     if (referenceAudioStatus[reference.id] === 'loading') return;
@@ -2750,10 +2801,20 @@ export function App() {
 
   const saveAiConfiguration = useCallback(async (settings: AiSettings, secrets: AiSecrets, enableSessionListeningPreview: boolean) => {
     saveAiSettings(settings);
-    await saveAiSecrets(secrets, settings.credentialStorage);
+    const merged = await mergeAiSecrets(secrets, settings.credentialStorage);
+    const savedAt = settings.credentialStorage === 'device' ? await loadAiSecretsSavedAt() : null;
     setAiSettings(settings);
-    setAiSecrets(secrets);
+    setAiSecrets(merged);
+    setAiSecretsSavedAt(savedAt);
+    setAiSecretsError('');
     setSessionListeningPreview(enableSessionListeningPreview);
+  }, []);
+
+  const clearAiConfiguration = useCallback(async () => {
+    await clearAiSecrets();
+    setAiSecrets({ ...EMPTY_AI_SECRETS });
+    setAiSecretsSavedAt(null);
+    setAiSecretsError('');
   }, []);
 
   const loadSavedContextualAudio = useCallback(async (explanation: ContextualExplanation): Promise<ContextualAudioRecord | null> => {
@@ -2802,6 +2863,7 @@ export function App() {
     void refreshSrsCards();
     void refreshTutorArtifacts();
     const restoredPreferences = loadPreferences(DEFAULT_PREFERENCES);
+    setShowTones(restoredPreferences.showTones);
     setSessionListeningPreview(restoredPreferences.sessionListeningPreview);
     setSubtitleColor(normalizeSubtitleColor(restoredPreferences.subtitleColor));
     setSubtitleFontSize(normalizeSubtitleFontSize(restoredPreferences.subtitleFontSize));
@@ -3271,6 +3333,7 @@ export function App() {
             <div className="panel-header">
               <div><p className="eyebrow">BIBLIOTECA</p><h2>{sessions.length} sesiones</h2></div>
               <div className="panel-header-actions">
+                <button className="icon-button icon-with-svg" onClick={openInteract} aria-label="Abrir Interact" title="Interact"><UiIcon name="chat"/></button>
                 <button className="icon-button icon-with-svg" onClick={() => setScreen('explanations')} aria-label="Abrir explicaciones guardadas"><UiIcon name="explanation"/></button>
                 <button className="icon-button icon-with-svg" onClick={openAiSettings} aria-label="Configurar IA y voz"><UiIcon name="settings"/></button>
                 <button className="icon-button" onClick={() => setLibraryOpen(false)} aria-label="Cerrar">×</button>
@@ -3403,6 +3466,17 @@ export function App() {
         <SrsReviewScreen cards={srsCards} records={wordRecords} settings={srsSettings} loading={srsLoading || wordRecordsLoading} playingWord={collectionPlayingWord} collocationFavoriteWords={favoriteWords} onBack={closeReview} onSettingsChange={updateSrsSettings} onLoadInsight={loadWordInsight} onRate={rateReviewCard} onPlay={(record) => void playCollectionAudio(record)} onLoadAudio={loadInsightAudio} onLoadCollocationAudio={loadCollocationAudio} onCollocationPlayed={(key) => void recordCollocationPlayed(key)} onLoadTutorAudio={loadTutorAudio} />
       ) : screen === 'words' ? (
         <WordCollectionScreen records={wordRecords} reviewWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))} referenceWords={referenceWords} tutorWords={tutorWords} collocationAudioWords={collocationAudioWords} tutorAudioWords={tutorAudioWords} collectionAudio={collectionAudio} loading={wordRecordsLoading} playingWord={collectionPlayingWord} canClassify={Boolean(aiSecrets.openRouterApiKey.trim())} onBack={closeWordCollection} onOpen={openCollectionWord} onConsultWord={openFreeWord} onToggleFavorite={toggleRecordFavorite} onPlayInsightAudio={(word) => void playCollectionInsightAudio(word)} onPlayCollocationAudio={(key, word) => void playCollectionCollocationAudio(key, word)} onPlayTutorAudio={(key, word) => void playCollectionTutorAudio(key, word)} onUpdateOrganization={organizeCollectionWord} onDelete={deleteCollectionWord} onClassify={classifyCollectionWord} onToggleReview={toggleCollectionReview} onCreateMission={() => setReusePackageSource('collection')} />
+      ) : screen === 'interact' ? (
+        <InteractScreen
+          records={wordRecords}
+          dictionary={effectiveDictionary}
+          dueWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))}
+          settings={aiSettings}
+          secrets={aiSecrets}
+          onBack={closeInteract}
+          onOpenWord={openFreeWord}
+          onOpenSettings={openAiSettings}
+        />
       ) : screen === 'explanations' ? (
         <ContextualExplanationScreen refreshToken={contextualLibraryRevision} onBack={() => { setScreen('reader'); setLibraryOpen(true); }} onOpen={openSavedContextualExplanation} />
       ) : !parsed ? (
@@ -3410,7 +3484,7 @@ export function App() {
       ) : (
         <>
           <div className="reading-workspace">
-          <section className="reader-stage" style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
+          <section className="reader-stage" data-tones={showTones ? 'on' : 'off'} style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
             <div className={`reader-hud-slot${displayedHudEntry ? ' has-content' : ''}`} aria-live="polite">
               {excerptSelectionMode ? <aside className="excerpt-selection-bar"><div><strong>Seleccionar texto</strong><span>{excerptSelectionStatus}</span></div><button type="button" disabled={excerptSelectionStart === null || excerptSelectionEnd === null} onClick={() => void copyExcerptSelection()}>Copiar</button><button type="button" disabled={!excerptSelectionText} onClick={() => setContextualExplanationOpen(true)}>Explicar</button><button type="button" onClick={cancelExcerptSelection}>Cancelar</button></aside> : <aside className="reader-hud" title={displayedHudEntry?.entry.meaning}>
                 <div className={`reader-hud-content${hudFading || !displayedHudEntry ? ' is-fading' : ''}`} aria-hidden={!displayedHudEntry}>
@@ -3428,6 +3502,8 @@ export function App() {
                 tutorWords={activeTutorWords}
                 tutorAudioWords={activeTutorAudioWords}
                 showSavedWords={showSavedWords}
+                showTones={showTones}
+                lexiconPinyin={lexiconPinyin}
                 selectionMode={excerptSelectionMode}
                 selectionStart={excerptSelectionStart}
                 selectionEnd={excerptSelectionEnd}
@@ -3489,6 +3565,7 @@ export function App() {
               <label>Temporizador<select value={sleepMinutes} onChange={(event) => setSleepTimer(Number(event.currentTarget.value))}><option value="0">Apagado</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
               <button className={showSubtitles ? 'toggle active' : 'toggle'} onClick={() => setShowSubtitles((value) => !value)}>Subtítulos</button>
               <button className={showSavedWords ? 'toggle active saved-words-toggle' : 'toggle saved-words-toggle'} aria-pressed={showSavedWords} onClick={() => setShowSavedWords((value) => !value)}>Palabras</button>
+              <button className={showTones ? 'toggle active tones-toggle' : 'toggle tones-toggle'} aria-pressed={showTones} onClick={() => setShowTones((value) => !value)}>Tonos</button>
             </div>}
           </section> : <button className="controls-reveal" onClick={() => setControlsMode('compact')} aria-label="Mostrar controles"><span /></button>}
           </div>
@@ -3503,7 +3580,7 @@ export function App() {
       {textReviewRequest && <GeneratedTextReviewModal text={textReviewRequest.text} model={textReviewRequest.model} onCancel={closeGeneratedTextReview} onAccept={acceptGeneratedTextReview} />}
       {uploadedAudioOpen && <UploadedAudioSessionModal onClose={() => setUploadedAudioOpen(false)} onCreate={createSessionFromUploadedAudio} />}
       {contextualExplanationOpen && savedContextualExplanation ? <ContextualExplanationModal fragment={savedContextualExplanation.fragment} words={[]} canGenerate={false} canSynthesizeAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerate={async () => savedContextualExplanation} onLoadSaved={async () => savedContextualExplanation} onLoadAudio={loadSavedContextualAudio} onGenerateAudio={generateSavedContextualAudio} onAudioPlayed={recordContextualAudioPlayed} initialResult={savedContextualExplanation} readOnly onOpenSettings={openAiSettings} onClose={() => { setContextualExplanationOpen(false); setSavedContextualExplanation(null); }} /> : contextualExplanationOpen && excerptSelectionText && <ContextualExplanationModal fragment={excerptSelectionText} words={excerptSelectionWords} modelLabel={getTextModel(aiSettings.openRouterContextModel)?.label ?? aiSettings.openRouterContextModel} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerate={explainExcerptSelection} onLoadSaved={loadSavedExcerptExplanation} onLoadAudio={loadSavedContextualAudio} onGenerateAudio={generateSavedContextualAudio} onAudioPlayed={recordContextualAudioPlayed} onOpenSettings={() => { setContextualExplanationOpen(false); openAiSettings(); }} onClose={() => setContextualExplanationOpen(false)} />}
-      {aiSettingsOpen && <AiSettingsModal initialSettings={aiSettings} initialSecrets={aiSecrets} initialSessionListeningPreview={sessionListeningPreview} dictionary={effectiveDictionary} subtitleColor={subtitleColor} onSubtitleColorChange={setSubtitleColor} subtitleFontSize={subtitleFontSize} onSubtitleFontSizeChange={setSubtitleFontSize} onClose={() => setAiSettingsOpen(false)} onSave={saveAiConfiguration} onDataRestored={refreshRestoredWordInsight} />}
+      {aiSettingsOpen && <AiSettingsModal initialSettings={aiSettings} initialSecrets={aiSecrets} initialSecretsSavedAt={aiSecretsSavedAt} secretsError={aiSecretsError} initialSessionListeningPreview={sessionListeningPreview} dictionary={effectiveDictionary} subtitleColor={subtitleColor} onSubtitleColorChange={setSubtitleColor} subtitleFontSize={subtitleFontSize} onSubtitleFontSizeChange={setSubtitleFontSize} onClose={() => setAiSettingsOpen(false)} onSave={saveAiConfiguration} onClearSecrets={clearAiConfiguration} onRetrySecrets={() => void reloadAiSecrets()} onDataRestored={refreshRestoredWordInsight} />}
       </Suspense>
     </main>
   );

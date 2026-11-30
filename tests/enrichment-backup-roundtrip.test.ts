@@ -6,6 +6,8 @@ import { parseDictionaryText } from '../src/domain/dictionary-parser';
 import { collocationKey } from '../src/domain/collocation';
 import { createSentenceReference } from '../src/domain/word-references';
 import { buildReferenceAudioRecord, sha256Hex } from '../src/services/reference-audio-generation';
+import { deleteInteractThread, loadInteractThread, saveInteractThread } from '../src/services/interact-storage';
+import type { InteractThread } from '../src/domain/interact';
 import bundledLexiconText from '../src/assets/lexicon-core.v1.jsonl?raw';
 
 const insight = {
@@ -204,6 +206,52 @@ describe('backup: ciclo completo exportar/verificar/restaurar', () => {
     const restoredReferenceAudio = await readValue<{ audio: Blob }>(DATABASE_STORES.referenceAudio, referenceTts.key);
     expect([...new Uint8Array(await restoredReferenceAudio!.audio.arrayBuffer())]).toEqual([...referenceBytes]);
 
+    await cleanup();
+  });
+
+  it('incluye conversaciones, turnos y uso de tokens en el backup', async () => {
+    const dictionary = parseDictionaryText(bundledLexiconText);
+    const thread: InteractThread = {
+      version: 1,
+      id: 'conversacion-backup',
+      title: 'Conversación de prueba',
+      createdAt: '2026-11-28T10:00:00.000Z',
+      updatedAt: '2026-11-28T10:05:00.000Z',
+      severity: 'normal',
+      role: 'chat',
+      turns: [{
+        id: 'turno-1',
+        createdAt: '2026-11-28T10:00:00.000Z',
+        input: '你好',
+        severity: 'normal',
+        status: 'ready',
+        correction: { version: 2, intent: 'practice', issues: [], variants: [{ id: 'clear', label: '简洁自然', text: '你好。', pinyin: '', edits: [] }] },
+        reply: { zh: '你好！', es: '¡Hola!' },
+        generation: {
+          correctionModel: 'deepseek/deepseek-v4.1-flash',
+          replyModel: 'tencent/hy3',
+          correctionUsage: { totalTokens: 120, costUsd: 0.0002 },
+          replyUsage: { totalTokens: 30, costUsd: 0.0001 },
+        },
+      }],
+    };
+    await saveInteractThread(thread);
+
+    const { blob, summary, cleanup } = await createEnrichmentBackup(dictionary);
+    expect(summary.conversations).toBe(1);
+    expect(summary.turns).toBe(1);
+    expect(summary.tokens).toBe(150);
+    expect(summary.costUsd).toBeCloseTo(0.0003, 6);
+
+    await deleteInteractThread(thread.id);
+    expect(await loadInteractThread(thread.id)).toBeNull();
+
+    const file = new File([blob], 'mo-reader-backup.zip', { type: 'application/zip' });
+    await restoreEnrichmentBackup(file);
+    const restored = await loadInteractThread(thread.id);
+    expect(restored?.turns).toHaveLength(1);
+    expect(restored?.turns[0].reply?.zh).toBe('你好！');
+    expect(restored?.turns[0].generation?.replyUsage?.totalTokens).toBe(30);
     await cleanup();
   });
 

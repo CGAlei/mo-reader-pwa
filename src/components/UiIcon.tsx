@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 interface UiIconProps {
-  name: 'menu' | 'select' | 'export' | 'collection' | 'order' | 'quantity' | 'visibility' | 'type' | 'explanation' | 'settings' | 'audio-generate' | 'play' | 'pause' | 'replay' | 'trash' | 'loading' | 'collocations' | 'references' | 'layers' | 'tutor' | 'mission' | 'chevron';
+  name: 'menu' | 'select' | 'export' | 'collection' | 'order' | 'quantity' | 'visibility' | 'type' | 'explanation' | 'settings' | 'audio-generate' | 'play' | 'pause' | 'replay' | 'trash' | 'loading' | 'collocations' | 'references' | 'layers' | 'tutor' | 'mission' | 'chevron' | 'chat' | 'copy';
 }
 
 const paths: Record<UiIconProps['name'], ReactNode> = {
@@ -22,6 +22,8 @@ const paths: Record<UiIconProps['name'], ReactNode> = {
   layers: <><path d="m12 4 8 4-8 4-8-4 8-4Z"/><path d="m4 12 8 4 8-4"/><path d="m4 16 8 4 8-4"/></>,
   tutor: <><path d="M22 10v6M2 10l10-5 10 5-10 5-10-5Z"/><path d="M6 12.5v4.5c0 2 3 3.5 6 3.5s6-1.5 6-3.5v-4.5"/></>,
   mission: <><path d="M6 21V4"/><path d="M6 4h11l-1.6 3.5L17 11H6"/><path d="m17.5 15 .7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z"/></>,
+  chat: <><path d="M21 12a8 8 0 0 1-8 8H4l2.4-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h7M8.5 14.5h4.5"/></>,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></>,
   play: <path d="m8 5 11 7-11 7V5Z"/>,
   pause: <><path d="M9 5v14M15 5v14"/></>,
   replay: <><path d="M20 11a8 8 0 1 0-2.35 5.65"/><path d="M20 5v6h-6"/></>,

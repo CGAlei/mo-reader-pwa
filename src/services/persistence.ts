@@ -15,6 +15,7 @@ export interface ReaderPreferences {
   fontFamily: string;
   showSubtitles: boolean;
   showSavedWords: boolean;
+  showTones: boolean;
   sessionListeningPreview: boolean;
   theme: string;
   effects: string;

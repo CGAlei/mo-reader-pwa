@@ -101,19 +101,76 @@ export async function loadAiSecrets(storage: AiSettings['credentialStorage']): P
   }
 }
 
+const SECRETS_SAVED_AT_KEY = 'ai-secrets-saved-at';
+
 export async function saveAiSecrets(secrets: AiSecrets, storage: AiSettings['credentialStorage']): Promise<void> {
   sessionSecrets = { ...secrets };
   if (!('indexedDB' in window)) return;
   const database = await openMoReaderDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(DATABASE_STORES.aiSecrets, 'readwrite');
+      const transaction = database.transaction([DATABASE_STORES.aiSecrets, DATABASE_STORES.appMeta], 'readwrite');
       const store = transaction.objectStore(DATABASE_STORES.aiSecrets);
-      if (storage === 'session') store.delete(SECRETS_KEY);
-      else store.put(secrets, SECRETS_KEY);
+      const meta = transaction.objectStore(DATABASE_STORES.appMeta);
+      const empty = !secrets.openRouterApiKey.trim() && !secrets.azureSpeechApiKey.trim() && !secrets.elevenLabsApiKey.trim();
+      if (storage === 'session' || empty) {
+        store.delete(SECRETS_KEY);
+        meta.delete(SECRETS_SAVED_AT_KEY);
+      } else {
+        store.put(secrets, SECRETS_KEY);
+        meta.put(new Date().toISOString(), SECRETS_SAVED_AT_KEY);
+      }
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error ?? new Error('No se pudieron guardar las credenciales.'));
     });
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Guarda solo los campos que llegaron con contenido. Un campo vacío conserva
+ * la clave que ya estaba almacenada, así un guardado accidental no puede
+ * borrar credenciales existentes. Para borrar todo hay una acción explícita.
+ */
+export async function mergeAiSecrets(secrets: AiSecrets, storage: AiSettings['credentialStorage']): Promise<AiSecrets> {
+  const current = await loadAiSecrets(storage).catch(() => ({ ...EMPTY_AI_SECRETS }));
+  const merged: AiSecrets = {
+    openRouterApiKey: secrets.openRouterApiKey.trim() || current.openRouterApiKey,
+    azureSpeechApiKey: secrets.azureSpeechApiKey.trim() || current.azureSpeechApiKey,
+    elevenLabsApiKey: secrets.elevenLabsApiKey.trim() || current.elevenLabsApiKey,
+  };
+  await saveAiSecrets(merged, storage);
+  return merged;
+}
+
+export async function clearAiSecrets(): Promise<void> {
+  sessionSecrets = { ...EMPTY_AI_SECRETS };
+  if (!('indexedDB' in window)) return;
+  const database = await openMoReaderDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction([DATABASE_STORES.aiSecrets, DATABASE_STORES.appMeta], 'readwrite');
+      transaction.objectStore(DATABASE_STORES.aiSecrets).delete(SECRETS_KEY);
+      transaction.objectStore(DATABASE_STORES.appMeta).delete(SECRETS_SAVED_AT_KEY);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error('No se pudieron borrar las credenciales.'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+export async function loadAiSecretsSavedAt(): Promise<string | null> {
+  if (!('indexedDB' in window)) return null;
+  const database = await openMoReaderDatabase();
+  try {
+    const value = await new Promise<unknown>((resolve, reject) => {
+      const request = database.transaction(DATABASE_STORES.appMeta, 'readonly').objectStore(DATABASE_STORES.appMeta).get(SECRETS_SAVED_AT_KEY);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error('No se pudo leer el estado de las credenciales.'));
+    });
+    return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
   } finally {
     database.close();
   }
