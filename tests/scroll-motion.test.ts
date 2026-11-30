@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { followScrollTarget, nextSmoothScrollPosition } from '../src/domain/scroll-motion';
+import { continuousLineScrollTarget, nextSmoothScrollPosition } from '../src/domain/scroll-motion';
 
 describe('nextSmoothScrollPosition', () => {
   it('approaches the target without overshooting it', () => {
@@ -19,35 +19,28 @@ describe('nextSmoothScrollPosition', () => {
   });
 });
 
-describe('followScrollTarget', () => {
+describe('continuousLineScrollTarget', () => {
   const viewport = 300;
   const maxScroll = 1000;
 
-  it('no mueve el scroll mientras la línea está dentro de la banda', () => {
-    // Centro en 150: justo el centro de la ventana.
-    expect(followScrollTarget(130, 40, viewport, 0, maxScroll)).toBeNull();
-    // Centro en 180: sigue dentro (32 %–68 %).
-    expect(followScrollTarget(160, 40, viewport, 0, maxScroll)).toBeNull();
+  it('ancla la línea actual al empezar y la siguiente al terminar', () => {
+    expect(continuousLineScrollTarget(400, 460, 460, 520, 0, viewport, maxScroll)).toBe(256);
+    expect(continuousLineScrollTarget(400, 460, 460, 520, 1, viewport, maxScroll)).toBe(316);
   });
 
-  it('devuelve la línea al punto de anclaje cuando sale por abajo', () => {
-    // Centro en 250; el anclaje es 55 % de 300 = 165.
-    expect(followScrollTarget(230, 40, viewport, 0, maxScroll)).toBe(85);
-    // Con scroll actual, el centro queda en 250 - 40 = 210: fuera de la banda.
-    expect(followScrollTarget(230, 40, viewport, 40, maxScroll)).toBe(85);
+  it('interpola el centro durante la línea', () => {
+    expect(continuousLineScrollTarget(400, 460, 460, 520, 0.5, viewport, maxScroll)).toBe(286);
   });
 
-  it('devuelve la línea al punto de anclaje cuando sale por arriba', () => {
-    expect(followScrollTarget(300, 40, viewport, 300, maxScroll)).toBe(155);
-  });
-
-  it('limita a los extremos del transcript', () => {
-    expect(followScrollTarget(20, 40, viewport, 0, 0)).toBeNull();
-    expect(followScrollTarget(980, 40, viewport, 0, 10)).toBe(10);
+  it('limita a los extremos y a un progreso válido', () => {
+    expect(continuousLineScrollTarget(0, 60, 60, 120, 0, viewport, maxScroll)).toBe(0);
+    expect(continuousLineScrollTarget(1000, 1060, 1060, 1120, 1, viewport, 500)).toBe(500);
+    expect(continuousLineScrollTarget(400, 460, 460, 520, 2, viewport, maxScroll)).toBe(316);
+    expect(continuousLineScrollTarget(400, 460, 460, 520, -1, viewport, maxScroll)).toBe(256);
   });
 
   it('ignora medidas inválidas', () => {
-    expect(followScrollTarget(10, 40, 0, 0, 100)).toBeNull();
-    expect(followScrollTarget(Number.NaN, 40, 300, 0, 100)).toBeNull();
+    expect(continuousLineScrollTarget(400, 460, 460, 520, 0.5, 0, maxScroll)).toBe(0);
+    expect(continuousLineScrollTarget(Number.NaN, 460, 460, 520, 0.5, viewport, maxScroll)).toBe(0);
   });
 });

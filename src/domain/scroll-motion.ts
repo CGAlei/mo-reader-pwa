@@ -1,4 +1,5 @@
 const DEFAULT_TIME_CONSTANT_MS = 160;
+export const CONTINUOUS_SCROLL_ANCHOR = 0.58;
 
 export function nextSmoothScrollPosition(current: number, target: number, elapsedMs: number, timeConstantMs = DEFAULT_TIME_CONSTANT_MS): number {
   if (!Number.isFinite(current) || !Number.isFinite(target)) return target;
@@ -7,52 +8,36 @@ export function nextSmoothScrollPosition(current: number, target: number, elapse
   return current + (target - current) * factor;
 }
 
-export interface FollowScrollOptions {
-  /** Punto de la ventana donde se deja la línea activa cuando hay que mover el scroll. */
-  anchorRatio: number;
-  /** Límite superior de la banda en la que no se mueve nada. */
-  upperRatio: number;
-  /** Límite inferior de la banda en la que no se mueve nada. */
-  lowerRatio: number;
-}
-
-export const DEFAULT_FOLLOW_SCROLL: FollowScrollOptions = {
-  anchorRatio: 0.55,
-  upperRatio: 0.32,
-  lowerRatio: 0.68,
-};
-
 /**
- * Devuelve el scrollTop necesario para devolver la línea activa a la banda de
- * seguimiento, o null si ya está dentro de la banda o si el movimiento sería
- * imperceptible. Trabaja por línea, no por palabra: evita el efecto escalera.
+ * Calcula el scroll continuo para una línea. En progress 0 deja el centro de
+ * la línea actual bajo el anclaje; en progress 1 deja el de la línea siguiente.
+ * Así el texto se desliza durante toda la línea en vez de saltar al terminarla.
  */
-export function followScrollTarget(
-  lineTop: number,
-  lineHeight: number,
+export function continuousLineScrollTarget(
+  currentTop: number,
+  currentBottom: number,
+  nextTop: number,
+  nextBottom: number,
+  progress: number,
   viewportHeight: number,
-  currentScrollTop: number,
   maxScrollTop: number,
-  options: FollowScrollOptions = DEFAULT_FOLLOW_SCROLL,
-): number | null {
+  anchorRatio = CONTINUOUS_SCROLL_ANCHOR,
+): number {
   if (
-    !Number.isFinite(lineTop)
-    || !Number.isFinite(lineHeight)
+    !Number.isFinite(currentTop)
+    || !Number.isFinite(currentBottom)
+    || !Number.isFinite(nextTop)
+    || !Number.isFinite(nextBottom)
+    || !Number.isFinite(progress)
     || !Number.isFinite(viewportHeight)
-    || !Number.isFinite(currentScrollTop)
     || !Number.isFinite(maxScrollTop)
     || viewportHeight <= 0
   ) {
-    return null;
+    return 0;
   }
-
-  const lineCenter = lineTop + lineHeight / 2;
-  const viewportPosition = lineCenter - currentScrollTop;
-  const upper = viewportHeight * options.upperRatio;
-  const lower = viewportHeight * options.lowerRatio;
-  if (viewportPosition >= upper && viewportPosition <= lower) return null;
-
-  const target = lineCenter - viewportHeight * options.anchorRatio;
-  const clamped = Math.max(0, Math.min(target, Math.max(0, maxScrollTop)));
-  return Math.abs(clamped - currentScrollTop) <= 0.5 ? null : clamped;
+  const currentCenter = currentTop + (currentBottom - currentTop) / 2;
+  const nextCenter = nextTop + (nextBottom - nextTop) / 2;
+  const clampedProgress = Math.max(0, Math.min(1, progress));
+  const center = currentCenter + (nextCenter - currentCenter) * clampedProgress;
+  return Math.max(0, Math.min(center - viewportHeight * anchorRatio, Math.max(0, maxScrollTop)));
 }

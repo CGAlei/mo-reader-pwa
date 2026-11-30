@@ -32,8 +32,8 @@ desplegarlos.
 
 Abre una sesión para usar karaoke, velocidad y subtítulos. La velocidad usa
 **0.8×, 0.9× y 1×** para evitar la distorsión de voces a velocidades extremas.
-El texto acompaña la lectura por líneas: se mantiene quieto mientras la línea
-activa está en la banda central y se desliza cuando sale de ella. En los
+El texto acompaña la lectura de forma continua: la línea activa se ancla en la
+parte media y se desliza hacia la siguiente mientras avanza el audio. En los
 controles expandidos, **Tonos** muestra la marca de contorno del tono sobre
 cada carácter, con un color suave por tono y sin pinyin; el tono neutro queda
 sin marca. Toca una palabra para guardarla en **Mis palabras**, marcarla como

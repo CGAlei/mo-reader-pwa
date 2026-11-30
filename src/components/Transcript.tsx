@@ -5,9 +5,17 @@ import { wordHighlightClass } from '../domain/word-highlights';
 
 const WORD_CHUNK_SIZE = 400;
 
+interface TranscriptWindowRange {
+  start: number;
+  end: number;
+  topSpacer: number;
+  bottomSpacer: number;
+}
+
 interface TranscriptProps {
   words: readonly WordTiming[];
   renderedWordCount: number;
+  window?: TranscriptWindowRange | null;
   savedWords: ReadonlySet<string>;
   tutorWords: ReadonlySet<string>;
   tutorAudioWords: ReadonlySet<string>;
@@ -86,15 +94,17 @@ const TranscriptChunk = memo(function TranscriptChunk({ words, start, end, saved
   });
 });
 
-export const Transcript = memo(function Transcript({ words, renderedWordCount, savedWords, tutorWords, tutorAudioWords, showSavedWords, showTones, lexiconPinyin, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptProps) {
+export const Transcript = memo(function Transcript({ words, renderedWordCount, window: windowRange, savedWords, tutorWords, tutorAudioWords, showSavedWords, showTones, lexiconPinyin, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptProps) {
+  const startAt = windowRange ? Math.max(0, windowRange.start) : 0;
+  const endAt = windowRange ? Math.min(words.length, windowRange.end) : renderedWordCount;
   const chunks = [];
-  for (let start = 0; start < renderedWordCount; start += WORD_CHUNK_SIZE) {
+  for (let chunkStart = startAt; chunkStart < endAt; chunkStart += WORD_CHUNK_SIZE) {
     chunks.push(
       <TranscriptChunk
-        key={start}
+        key={chunkStart}
         words={words}
-        start={start}
-        end={Math.min(start + WORD_CHUNK_SIZE, renderedWordCount)}
+        start={chunkStart}
+        end={Math.min(chunkStart + WORD_CHUNK_SIZE, endAt)}
         savedWords={savedWords}
         tutorWords={tutorWords}
         tutorAudioWords={tutorAudioWords}
@@ -113,5 +123,11 @@ export const Transcript = memo(function Transcript({ words, renderedWordCount, s
       />,
     );
   }
-  return chunks;
+  return (
+    <>
+      {windowRange && windowRange.topSpacer > 0 ? <div className="transcript-spacer" style={{ height: windowRange.topSpacer }} aria-hidden="true" /> : null}
+      {chunks}
+      {windowRange && windowRange.bottomSpacer > 0 ? <div className="transcript-spacer" style={{ height: windowRange.bottomSpacer }} aria-hidden="true" /> : null}
+    </>
+  );
 });

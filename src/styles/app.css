@@ -397,6 +397,11 @@ button.import-button { color: inherit; }
   overscroll-behavior: contain;
 }
 
+.transcript-spacer {
+  width: 100%;
+  pointer-events: none;
+}
+
 .word {
   display: inline-block;
   padding: 2px 1px 5px;
@@ -420,6 +425,7 @@ button.import-button { color: inherit; }
   color: var(--mo-bright);
   border-bottom-color: var(--mo-accent);
   background: color-mix(in srgb, var(--mo-accent) 12%, transparent);
+  animation: word-pop 140ms ease-out;
 }
 
 .word.saved {
@@ -481,6 +487,10 @@ button.import-button { color: inherit; }
 .word.tutor .tone-char { --tone-mark-color: color-mix(in srgb, var(--tone-base, var(--mo-text)) 76%, var(--word-tutor)); }
 .word.active .tone-char { --tone-mark-color: color-mix(in srgb, var(--tone-base, var(--mo-text)) 82%, var(--mo-bright)); }
 .word.excerpt-selected .tone-char, .word.saved.excerpt-selected .tone-char, .word.active.excerpt-selected .tone-char { --tone-mark-color: color-mix(in srgb, var(--tone-base, var(--mo-text)) 80%, var(--mo-bright)); }
+
+@keyframes word-pop {
+  50% { transform: scale(1.07); }
+}
 
 .performance-monitor {
   position: fixed;
