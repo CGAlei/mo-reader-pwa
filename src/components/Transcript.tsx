@@ -1,10 +1,10 @@
 import { Fragment, memo, useMemo, type MutableRefObject } from 'react';
 import type { WordTiming } from '../domain/models';
 import { getWordTones, isHanCharacter, toneClassName, type WordTones } from '../domain/tone-annotations';
-import type { TranscriptWindowRange } from '../domain/transcript-window';
+import { buildTranscriptChunkSlices, type TranscriptWindowRange } from '../domain/transcript-window';
 import { wordHighlightClass } from '../domain/word-highlights';
 
-const WORD_CHUNK_SIZE = 400;
+const WORD_CHUNK_SIZE = 200;
 
 interface TranscriptProps {
   words: readonly WordTiming[];
@@ -91,32 +91,30 @@ const TranscriptChunk = memo(function TranscriptChunk({ words, start, end, saved
 export const Transcript = memo(function Transcript({ words, renderedWordCount, window: windowRange, savedWords, tutorWords, tutorAudioWords, showSavedWords, showTones, lexiconPinyin, selectionMode, selectionStart, selectionEnd, wordRefs, onSingleTap, onDoubleTap, onPressStart, onPressMove, onPressEnd }: TranscriptProps) {
   const startAt = windowRange ? Math.max(0, windowRange.start) : 0;
   const endAt = windowRange ? Math.min(words.length, windowRange.end) : renderedWordCount;
-  const chunks = [];
-  for (let chunkStart = startAt; chunkStart < endAt; chunkStart += WORD_CHUNK_SIZE) {
-    chunks.push(
-      <TranscriptChunk
-        key={chunkStart}
-        words={words}
-        start={chunkStart}
-        end={Math.min(chunkStart + WORD_CHUNK_SIZE, endAt)}
-        savedWords={savedWords}
-        tutorWords={tutorWords}
-        tutorAudioWords={tutorAudioWords}
-        showSavedWords={showSavedWords}
-        showTones={showTones}
-        lexiconPinyin={lexiconPinyin}
-        selectionMode={selectionMode}
-        selectionStart={selectionStart}
-        selectionEnd={selectionEnd}
-        wordRefs={wordRefs}
-        onSingleTap={onSingleTap}
-        onDoubleTap={onDoubleTap}
-        onPressStart={onPressStart}
-        onPressMove={onPressMove}
-        onPressEnd={onPressEnd}
-      />,
-    );
-  }
+  const slices = buildTranscriptChunkSlices(startAt, endAt, WORD_CHUNK_SIZE);
+  const chunks = slices.map((slice) => (
+    <TranscriptChunk
+      key={slice.key}
+      words={words}
+      start={slice.start}
+      end={slice.end}
+      savedWords={savedWords}
+      tutorWords={tutorWords}
+      tutorAudioWords={tutorAudioWords}
+      showSavedWords={showSavedWords}
+      showTones={showTones}
+      lexiconPinyin={lexiconPinyin}
+      selectionMode={selectionMode}
+      selectionStart={selectionStart}
+      selectionEnd={selectionEnd}
+      wordRefs={wordRefs}
+      onSingleTap={onSingleTap}
+      onDoubleTap={onDoubleTap}
+      onPressStart={onPressStart}
+      onPressMove={onPressMove}
+      onPressEnd={onPressEnd}
+    />
+  ));
   return (
     <>
       {windowRange && windowRange.topSpacer > 0 ? <div className="transcript-spacer" style={{ height: windowRange.topSpacer }} aria-hidden="true" /> : null}

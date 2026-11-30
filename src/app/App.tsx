@@ -290,13 +290,20 @@ export function App() {
   const targetHudEntryRef = useRef<HudTimelineEntry | null>(null);
   const previousActiveWordRef = useRef(-1);
   const lastTrackedWordIndexRef = useRef(-1);
-  const scrollAnimationRef = useRef<number | null>(null);
   const scrollTargetRef = useRef(0);
   const scrollFrameTimeRef = useRef(0);
   const scrollPositionRef = useRef(0);
   const transcriptMetricsRef = useRef<TranscriptMetrics | null>(null);
   const lastTranscriptWidthRef = useRef(0);
   const playingRef = useRef(false);
+  const renderedWordCountRef = useRef(0);
+  const transcriptWindowRef = useRef<TranscriptWindow | null>(null);
+  const karaokeConfigRef = useRef({
+    fontSize: initialPreferences.fontSize,
+    fontFamily: initialPreferences.fontFamily,
+    showTones: initialPreferences.showTones,
+    screen: 'reader' as 'reader' | 'words' | 'review' | 'interact' | 'session-listening' | 'explanations',
+  });
   const readerPositionRef = useRef<{ sessionId: string; activeWordIndex: number; wordViewportOffset: number; scrollTop: number } | null>(null);
   const sessionLoadMetricsRef = useRef<{ name: string; startedAt: number; parsedAt: number; words: number } | null>(null);
   const parsedSessionCacheRef = useRef(new Map<string, ParsedSession>());
@@ -384,7 +391,6 @@ export function App() {
   const [backupReminderDismissed, setBackupReminderDismissed] = useState(false);
   const [displayedHudEntry, setDisplayedHudEntry] = useState<HudTimelineEntry | null>(null);
   const [targetHudEntry, setTargetHudEntry] = useState<HudTimelineEntry | null>(null);
-  const [activeWordIndex, setActiveWordIndex] = useState(-1);
   const [activeSegmentIndex, setActiveSegmentIndex] = useState(-1);
   const [hudFading, setHudFading] = useState(false);
   const [renderedWordCount, setRenderedWordCount] = useState(0);
@@ -503,12 +509,57 @@ export function App() {
     [effectiveDictionary, parsed],
   );
 
+  renderedWordCountRef.current = renderedWordCount;
+  transcriptWindowRef.current = transcriptWindow;
+  karaokeConfigRef.current = { fontSize, fontFamily, showTones, screen };
+
+  const applyActiveWordHighlight = useCallback((nextIndex: number) => {
+    if (karaokeConfigRef.current.screen !== 'reader') return;
+    const previous = wordRefs.current[previousActiveWordRef.current];
+    const current = wordRefs.current[nextIndex];
+    if (previous && previous !== current) previous.classList.remove('active');
+    if (current && !current.classList.contains('active')) current.classList.add('active');
+    previousActiveWordRef.current = nextIndex;
+  }, []);
+
+  const syncWindowForActiveWord = useCallback((wordIndex: number) => {
+    if (!playingRef.current || wordIndex < 0) return;
+    const session = parsedTimelineRef.current;
+    const metrics = transcriptMetricsRef.current;
+    if (
+      !session
+      || !metrics
+      || metrics.lineTops.length === 0
+      || renderedWordCountRef.current < session.words.length
+      || session.words.length < TRANSCRIPT_WINDOW_MIN_WORDS
+      || wordIndex >= metrics.lineForWord.length
+    ) {
+      return;
+    }
+    const activeLine = Math.max(0, metrics.lineForWord[wordIndex]);
+    if (shouldReuseTranscriptWindow(transcriptWindowRef.current, activeLine)) return;
+    const nextWindow = buildTranscriptWindow(activeLine, metrics);
+    transcriptWindowRef.current = nextWindow;
+    setTranscriptWindow(nextWindow);
+  }, []);
+
   const synchronizeKaraoke = useCallback((time: number) => {
     const currentParsed = parsedTimelineRef.current;
     const nextWordIndex = currentParsed ? findActiveIndex(currentParsed.words, time) : -1;
     if (nextWordIndex !== activeWordIndexRef.current) {
       activeWordIndexRef.current = nextWordIndex;
-      setActiveWordIndex(nextWordIndex);
+      applyActiveWordHighlight(nextWordIndex);
+      syncWindowForActiveWord(nextWordIndex);
+      if (
+        currentParsed
+        && nextWordIndex >= 0
+        && nextWordIndex >= renderedWordCountRef.current - 100
+        && renderedWordCountRef.current < currentParsed.words.length
+      ) {
+        const nextCount = Math.min(currentParsed.words.length, nextWordIndex + INITIAL_WORD_COUNT);
+        renderedWordCountRef.current = nextCount;
+        setRenderedWordCount(nextCount);
+      }
     }
 
     const nextSegmentIndex = currentParsed ? findActiveIndex(currentParsed.segments, time) : -1;
@@ -522,7 +573,7 @@ export function App() {
       targetHudEntryRef.current = nextHudEntry;
       setTargetHudEntry(nextHudEntry);
     }
-  }, []);
+  }, [applyActiveWordHighlight, syncWindowForActiveWord]);
 
   useEffect(() => {
     parsedTimelineRef.current = parsed;
@@ -570,48 +621,87 @@ export function App() {
   }, []);
 
   const stopTranscriptScroll = useCallback(() => {
-    if (scrollAnimationRef.current !== null) window.cancelAnimationFrame(scrollAnimationRef.current);
-    scrollAnimationRef.current = null;
     scrollFrameTimeRef.current = 0;
     if (transcriptRef.current) scrollPositionRef.current = transcriptRef.current.scrollTop;
   }, []);
 
-  const scrollTranscriptTo = useCallback((target: number, immediate: boolean) => {
-    const transcript = transcriptRef.current;
-    if (!transcript || !Number.isFinite(target)) return;
-    scrollTargetRef.current = target;
-    if (immediate) {
-      stopTranscriptScroll();
-      transcript.scrollTop = target;
-      scrollPositionRef.current = transcript.scrollTop;
+  const stepContinuousTranscriptScroll = useCallback((audioTime: number, now: number) => {
+    const { fontSize: currentFontSize, fontFamily: currentFontFamily, showTones: currentShowTones, screen: currentScreen } = karaokeConfigRef.current;
+    if (currentScreen !== 'reader' || document.hidden) {
+      scrollFrameTimeRef.current = 0;
       return;
     }
-    if (scrollAnimationRef.current !== null) return;
+    const transcript = transcriptRef.current;
+    const index = activeWordIndexRef.current;
+    const session = parsedTimelineRef.current;
+    const metrics = transcriptMetricsRef.current;
+    if (!transcript || index < 0 || !session || !metrics) return;
+    if (
+      metrics.fontSize !== currentFontSize
+      || metrics.fontFamily !== currentFontFamily
+      || metrics.showTones !== currentShowTones
+      || index >= metrics.lineForWord.length
+      || metrics.lineForWord.length === 0
+    ) {
+      return;
+    }
+    const lineIndex = Math.max(0, metrics.lineForWord[index]);
+    if (lineIndex >= metrics.lineStarts.length || lineIndex >= metrics.lineEnds.length || lineIndex >= metrics.lineTops.length || lineIndex >= metrics.lineBottoms.length) {
+      return;
+    }
+    const lineStartIndex = metrics.lineStarts[lineIndex];
+    const lineEndIndex = metrics.lineEnds[lineIndex];
+    const firstWord = session.words[lineStartIndex];
+    const lastWord = session.words[lineEndIndex - 1];
+    if (!firstWord || !lastWord) return;
 
-    scrollPositionRef.current = transcript.scrollTop;
+    const lineDuration = Math.max(0.001, lastWord.end - firstWord.start);
+    const progress = Math.max(0, Math.min(1, (audioTime - firstWord.start) / lineDuration));
+    const currentTop = metrics.lineTops[lineIndex];
+    const currentBottom = metrics.lineBottoms[lineIndex];
+    const nextLine = lineIndex + 1;
+    const nextTop = nextLine < metrics.lineTops.length ? metrics.lineTops[nextLine] : currentTop;
+    const nextBottom = nextLine < metrics.lineBottoms.length ? metrics.lineBottoms[nextLine] : currentBottom;
+    const viewportHeight = metrics.clientHeight;
+    const maxScrollTop = Math.max(0, metrics.scrollHeight - viewportHeight);
+    const target = continuousLineScrollTarget(
+      currentTop,
+      currentBottom,
+      nextTop,
+      nextBottom,
+      progress,
+      viewportHeight,
+      maxScrollTop,
+    );
+    if (target === null) return;
+
+    const previousIndex = lastTrackedWordIndexRef.current;
+    const distance = previousIndex < 0 ? 0 : Math.abs(index - previousIndex);
+    if (distance > 24) {
+      transcript.scrollTop = target;
+      scrollPositionRef.current = transcript.scrollTop;
+      scrollTargetRef.current = scrollPositionRef.current;
+      scrollFrameTimeRef.current = 0;
+      lastTrackedWordIndexRef.current = index;
+      return;
+    }
+
+    lastTrackedWordIndexRef.current = index;
+    scrollTargetRef.current = target;
+    if (scrollFrameTimeRef.current === 0) scrollPositionRef.current = transcript.scrollTop;
+    const elapsed = scrollFrameTimeRef.current ? Math.min(50, now - scrollFrameTimeRef.current) : 16;
+    scrollFrameTimeRef.current = now;
     if (Math.abs(target - scrollPositionRef.current) <= 0.5) return;
-    scrollFrameTimeRef.current = 0;
 
-    const animate = (now: number) => {
-      const element = transcriptRef.current;
-      if (!element) {
-        stopTranscriptScroll();
-        return;
-      }
-      const elapsed = scrollFrameTimeRef.current ? Math.min(50, now - scrollFrameTimeRef.current) : 16;
-      scrollFrameTimeRef.current = now;
-      const next = nextSmoothScrollPosition(scrollPositionRef.current, scrollTargetRef.current, elapsed);
-      if (Math.abs(scrollTargetRef.current - next) <= 0.5) {
-        element.scrollTop = scrollTargetRef.current;
-        stopTranscriptScroll();
-        return;
-      }
-      element.scrollTop = next;
-      scrollPositionRef.current = next;
-      scrollAnimationRef.current = window.requestAnimationFrame(animate);
-    };
-    scrollAnimationRef.current = window.requestAnimationFrame(animate);
-  }, [stopTranscriptScroll]);
+    const next = nextSmoothScrollPosition(scrollPositionRef.current, target, elapsed);
+    if (Math.abs(target - next) <= 0.5) {
+      transcript.scrollTop = target;
+      scrollPositionRef.current = target;
+      return;
+    }
+    transcript.scrollTop = next;
+    scrollPositionRef.current = next;
+  }, []);
 
   const measureTranscriptLayout = useCallback(() => {
     const transcript = transcriptRef.current;
@@ -702,8 +792,9 @@ export function App() {
       if (transcriptWindow) setTranscriptWindow(null);
       return;
     }
-    const activeLine = activeWordIndex >= 0 && activeWordIndex < metrics.lineForWord.length
-      ? Math.max(0, metrics.lineForWord[activeWordIndex])
+    const wordIndex = activeWordIndexRef.current;
+    const activeLine = wordIndex >= 0 && wordIndex < metrics.lineForWord.length
+      ? Math.max(0, metrics.lineForWord[wordIndex])
       : -1;
     const anchorLine = playing && activeLine >= 0
       ? activeLine
@@ -711,7 +802,7 @@ export function App() {
     setTranscriptWindow((current) => (
       shouldReuseTranscriptWindow(current, anchorLine) ? current : buildTranscriptWindow(anchorLine, metrics)
     ));
-  }, [activeWordIndex, parsed, playing, renderedWordCount, transcriptMetricsVersion, transcriptWindow]);
+  }, [parsed, playing, renderedWordCount, transcriptMetricsVersion, transcriptWindow]);
 
   useLayoutEffect(() => {
     if (screen !== 'reader' || !parsed) return;
@@ -770,8 +861,10 @@ export function App() {
       ));
     };
     const handleScroll = () => {
-      if (scrollAnimationRef.current === null) scrollPositionRef.current = transcript.scrollTop;
-      if (!playingRef.current && !frame) frame = window.requestAnimationFrame(updateWindowFromScroll);
+      if (!playingRef.current) {
+        scrollPositionRef.current = transcript.scrollTop;
+        if (!frame) frame = window.requestAnimationFrame(updateWindowFromScroll);
+      }
     };
     transcript.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
@@ -782,18 +875,22 @@ export function App() {
 
   const startAnimation = useCallback(() => {
     stopAnimation();
-    const tick = () => {
+    const tick = (now: number) => {
       const audio = audioRef.current;
-      if (!audio || audio.paused) return;
-      const now = performance.now();
+      if (!audio || audio.paused) {
+        animationRef.current = null;
+        return;
+      }
+      const audioTime = audio.currentTime;
       if (now - lastClockUpdateRef.current >= KARAOKE_SAMPLE_INTERVAL_MS) {
         lastClockUpdateRef.current = now;
-        synchronizeKaraoke(audio.currentTime);
+        synchronizeKaraoke(audioTime);
       }
-      animationRef.current = requestAnimationFrame(tick);
+      stepContinuousTranscriptScroll(audioTime, now);
+      animationRef.current = window.requestAnimationFrame(tick);
     };
-    animationRef.current = requestAnimationFrame(tick);
-  }, [stopAnimation, synchronizeKaraoke]);
+    animationRef.current = window.requestAnimationFrame(tick);
+  }, [stepContinuousTranscriptScroll, stopAnimation, synchronizeKaraoke]);
 
   const persistCurrentProgress = useCallback(() => {
     const audio = audioRef.current;
@@ -905,19 +1002,10 @@ export function App() {
     return () => globalThis.clearTimeout(identifier);
   }, [parsed, renderedWordCount]);
 
-  useEffect(() => {
-    if (!parsed || activeWordIndex < 0 || activeWordIndex < renderedWordCount - 100) return;
-    setRenderedWordCount(Math.min(parsed.words.length, activeWordIndex + INITIAL_WORD_COUNT));
-  }, [activeWordIndex, parsed, renderedWordCount]);
-
   useLayoutEffect(() => {
     if (screen !== 'reader') return;
-    const previous = wordRefs.current[previousActiveWordRef.current];
-    const current = wordRefs.current[activeWordIndex];
-    previous?.classList.remove('active');
-    current?.classList.add('active');
-    previousActiveWordRef.current = activeWordIndex;
-  }, [activeWordIndex, screen, transcriptWindow]);
+    applyActiveWordHighlight(activeWordIndexRef.current);
+  }, [applyActiveWordHighlight, screen, transcriptWindow]);
 
   useLayoutEffect(() => {
     if (screen !== 'reader' || !activeSession) return;
@@ -940,74 +1028,6 @@ export function App() {
     const frame = window.requestAnimationFrame(() => restore(true));
     return () => window.cancelAnimationFrame(frame);
   }, [activeSession, renderedWordCount, screen]);
-
-  useEffect(() => {
-    if (!playing || screen !== 'reader') return;
-    let frame = 0;
-    const tick = () => {
-      frame = window.requestAnimationFrame(tick);
-      const transcript = transcriptRef.current;
-      const audio = audioRef.current;
-      if (!transcript || !audio || audio.paused || document.hidden) return;
-      const index = activeWordIndexRef.current;
-      const session = parsed;
-      const metrics = transcriptMetricsRef.current;
-      if (index < 0 || !session || !metrics) return;
-      if (
-        metrics.fontSize !== fontSize
-        || metrics.fontFamily !== fontFamily
-        || metrics.showTones !== showTones
-        || index >= metrics.lineForWord.length
-        || metrics.lineForWord.length === 0
-      ) {
-        return;
-      }
-      const lineIndex = Math.max(0, metrics.lineForWord[index]);
-      if (lineIndex >= metrics.lineStarts.length || lineIndex >= metrics.lineEnds.length || lineIndex >= metrics.lineTops.length || lineIndex >= metrics.lineBottoms.length) {
-        return;
-      }
-      const lineStartIndex = metrics.lineStarts[lineIndex];
-      const lineEndIndex = metrics.lineEnds[lineIndex];
-      const firstWord = session.words[lineStartIndex];
-      const lastWord = session.words[lineEndIndex - 1];
-      if (!firstWord || !lastWord) return;
-
-      const lineDuration = Math.max(0.001, lastWord.end - firstWord.start);
-      const progress = Math.max(0, Math.min(1, (audio.currentTime - firstWord.start) / lineDuration));
-      const currentTop = metrics.lineTops[lineIndex];
-      const currentBottom = metrics.lineBottoms[lineIndex];
-      const nextLine = lineIndex + 1;
-      const nextTop = nextLine < metrics.lineTops.length ? metrics.lineTops[nextLine] : currentTop;
-      const nextBottom = nextLine < metrics.lineBottoms.length ? metrics.lineBottoms[nextLine] : currentBottom;
-      const viewportHeight = metrics.clientHeight;
-      const maxScrollTop = Math.max(0, metrics.scrollHeight - viewportHeight);
-      const target = continuousLineScrollTarget(
-        currentTop,
-        currentBottom,
-        nextTop,
-        nextBottom,
-        progress,
-        viewportHeight,
-        maxScrollTop,
-      );
-      if (target === null) return;
-
-      const previousIndex = lastTrackedWordIndexRef.current;
-      const distance = previousIndex < 0 ? 0 : Math.abs(index - previousIndex);
-      if (distance > 24) {
-        scrollTranscriptTo(target, true);
-        lastTrackedWordIndexRef.current = index;
-        return;
-      }
-      lastTrackedWordIndexRef.current = index;
-      scrollTargetRef.current = target;
-      if (scrollAnimationRef.current === null && Math.abs(target - scrollPositionRef.current) > 0.5) {
-        scrollTranscriptTo(target, false);
-      }
-    };
-    frame = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frame);
-  }, [fontFamily, fontSize, parsed, playing, screen, scrollTranscriptTo, showTones]);
 
   useEffect(() => {
     if (targetHudEntry?.key === displayedHudEntry?.key) return;
@@ -1459,13 +1479,14 @@ export function App() {
   const captureReaderPosition = useCallback(() => {
     const transcript = transcriptRef.current;
     if (!transcript || !activeSession) return;
-    const word = wordRefs.current[activeWordIndex];
+    const wordIndex = activeWordIndexRef.current;
+    const word = wordRefs.current[wordIndex];
     const rawOffset = word ? word.offsetTop - transcript.scrollTop : transcript.clientHeight / 2;
     const wordViewportOffset = rawOffset >= 0 && rawOffset <= transcript.clientHeight
       ? rawOffset
       : Math.max(0, (transcript.clientHeight - (word?.offsetHeight ?? 0)) / 2);
-    readerPositionRef.current = { sessionId: activeSession.id, activeWordIndex, wordViewportOffset, scrollTop: transcript.scrollTop };
-  }, [activeSession, activeWordIndex]);
+    readerPositionRef.current = { sessionId: activeSession.id, activeWordIndex: wordIndex, wordViewportOffset, scrollTop: transcript.scrollTop };
+  }, [activeSession]);
 
   const openWordCollection = useCallback(() => {
     captureReaderPosition();
@@ -2607,6 +2628,8 @@ export function App() {
     const startedAt = performance.now();
     persistCurrentProgress();
     audioRef.current?.pause();
+    playingRef.current = false;
+    stopAnimation();
     stopTranscriptScroll();
     setLoading('Cargando sesión…');
     setTranslationStatus('');
@@ -2724,11 +2747,12 @@ export function App() {
       transcriptMetricsRef.current = null;
       lastTranscriptWidthRef.current = 0;
       if (transcriptRef.current) transcriptRef.current.scrollTop = 0;
+      transcriptWindowRef.current = null;
       setTranscriptWindow(null);
-      setActiveWordIndex(-1);
       setActiveSegmentIndex(-1);
       setTargetHudEntry(null);
       setDuration(0);
+      playingRef.current = false;
       setPlaying(false);
       setDisplayedHudEntry(null);
       setHudFading(false);
@@ -2922,7 +2946,8 @@ export function App() {
 
   function jumpWords(offset: number) {
     if (!parsed?.words.length) return;
-    const base = activeWordIndex >= 0 ? activeWordIndex : 0;
+    const currentIndex = activeWordIndexRef.current;
+    const base = currentIndex >= 0 ? currentIndex : 0;
     const target = Math.max(0, Math.min(parsed.words.length - 1, base + offset));
     seekTo(parsed.words[target].start);
   }
@@ -3561,9 +3586,9 @@ export function App() {
         src={objectUrlRef.current ?? undefined}
         preload="metadata"
         onLoadedMetadata={(event) => onAudioMetadata(event.currentTarget)}
-        onPlay={() => { setPlaying(true); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; startAnimation(); }}
-        onPause={() => { const time = audioRef.current?.currentTime ?? 0; setPlaying(false); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; setCurrentTime(time); synchronizeKaraoke(time); stopAnimation(); stopTranscriptScroll(); persistCurrentProgress(); }}
-        onEnded={() => { setPlaying(false); stopAnimation(); stopTranscriptScroll(); persistCurrentProgress(); }}
+        onPlay={() => { playingRef.current = true; setPlaying(true); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; startAnimation(); }}
+        onPause={() => { const time = audioRef.current?.currentTime ?? 0; playingRef.current = false; setPlaying(false); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; setCurrentTime(time); synchronizeKaraoke(time); stopAnimation(); stopTranscriptScroll(); persistCurrentProgress(); }}
+        onEnded={() => { playingRef.current = false; setPlaying(false); stopAnimation(); stopTranscriptScroll(); persistCurrentProgress(); }}
         onError={() => setError('Chrome no pudo abrir el audio de esta sesión. Comprueba el archivo o su formato.')}
         onSeeked={(event) => { setCurrentTime(event.currentTarget.currentTime); synchronizeKaraoke(event.currentTarget.currentTime); }}
         onTimeUpdate={(event) => updateMediaPosition(event.currentTarget)}

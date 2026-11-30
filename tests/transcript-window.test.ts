@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildTranscriptChunkSlices,
   buildTranscriptWindow,
   lineIndexAtScroll,
   shouldReuseTranscriptWindow,
@@ -96,5 +97,39 @@ describe('shouldReuseTranscriptWindow', () => {
     expect(shouldReuseTranscriptWindow(win, 36)).toBe(false);
     expect(shouldReuseTranscriptWindow(null, 20)).toBe(false);
     expect(shouldReuseTranscriptWindow(win, Number.NaN)).toBe(false);
+  });
+});
+
+describe('buildTranscriptChunkSlices', () => {
+  it('mantiene claves estables alineadas a múltiplos fijos cuando la ventana avanza', () => {
+    const before = buildTranscriptChunkSlices(120, 680, 200);
+    const after = buildTranscriptChunkSlices(195, 755, 200);
+    expect(before).toEqual([
+      { key: 0, start: 120, end: 200 },
+      { key: 200, start: 200, end: 400 },
+      { key: 400, start: 400, end: 600 },
+      { key: 600, start: 600, end: 680 },
+    ]);
+    expect(after).toEqual([
+      { key: 0, start: 195, end: 200 },
+      { key: 200, start: 200, end: 400 },
+      { key: 400, start: 400, end: 600 },
+      { key: 600, start: 600, end: 755 },
+    ]);
+    // Los bloques centrales mantienen exactamente el mismo rango (memo intacto)
+    expect(after[1]).toEqual(before[1]);
+    expect(after[2]).toEqual(before[2]);
+  });
+
+  it('cubre exactamente el rango y maneja entradas vacías o inválidas', () => {
+    expect(buildTranscriptChunkSlices(0, 0, 200)).toEqual([]);
+    expect(buildTranscriptChunkSlices(500, 400, 200)).toEqual([]);
+    expect(buildTranscriptChunkSlices(0, 100, 0)).toEqual([]);
+    expect(buildTranscriptChunkSlices(Number.NaN, 100, 200)).toEqual([]);
+    expect(buildTranscriptChunkSlices(0, 450, 200)).toEqual([
+      { key: 0, start: 0, end: 200 },
+      { key: 200, start: 200, end: 400 },
+      { key: 400, start: 400, end: 450 },
+    ]);
   });
 });

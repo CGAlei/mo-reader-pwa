@@ -10,6 +10,12 @@ export interface TranscriptWindow extends TranscriptWindowRange {
   endLine: number;
 }
 
+export interface TranscriptChunkSlice {
+  key: number;
+  start: number;
+  end: number;
+}
+
 export interface TranscriptWindowMetrics {
   tops: { readonly length: number };
   lineStarts: readonly number[];
@@ -106,4 +112,38 @@ export function buildTranscriptWindow(
     topSpacer: Math.max(0, lineTop - metrics.contentTop),
     bottomSpacer: Math.max(0, metrics.contentBottom - lineBottom),
   };
+}
+
+/**
+ * Divide un rango [startAt, endAt) en bloques alineados a múltiplos fijos de
+ * `chunkSize`. Al alinear las claves a una rejilla fija, desplazar la ventana
+ * reutiliza los nodos DOM de las líneas que permanecen visibles en vez de
+ * desmontar toda la ventana.
+ */
+export function buildTranscriptChunkSlices(
+  startAt: number,
+  endAt: number,
+  chunkSize: number,
+): TranscriptChunkSlice[] {
+  if (
+    !Number.isFinite(startAt)
+    || !Number.isFinite(endAt)
+    || !Number.isFinite(chunkSize)
+    || chunkSize <= 0
+  ) {
+    return [];
+  }
+  const safeStart = Math.max(0, Math.trunc(startAt));
+  const safeEnd = Math.max(0, Math.trunc(endAt));
+  const safeSize = Math.max(1, Math.trunc(chunkSize));
+  if (safeEnd <= safeStart) return [];
+
+  const slices: TranscriptChunkSlice[] = [];
+  const firstBase = Math.floor(safeStart / safeSize) * safeSize;
+  for (let base = firstBase; base < safeEnd; base += safeSize) {
+    const start = Math.max(base, safeStart);
+    const end = Math.min(base + safeSize, safeEnd);
+    if (end > start) slices.push({ key: base, start, end });
+  }
+  return slices;
 }
