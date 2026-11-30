@@ -296,7 +296,6 @@ export function App() {
   const previousActiveWordRef = useRef(-1);
   const lastTrackedWordIndexRef = useRef(-1);
   const lastTrackedAudioTimeRef = useRef(-1);
-  const scrollTargetRef = useRef(0);
   const scrollFrameTimeRef = useRef(0);
   const scrollPositionRef = useRef(0);
   const scrollVelocityRef = useRef(0);
@@ -675,13 +674,11 @@ export function App() {
     if (timeJump > 2.5 || wordJump > 24) {
       transcript.scrollTop = target;
       scrollPositionRef.current = transcript.scrollTop;
-      scrollTargetRef.current = scrollPositionRef.current;
       scrollVelocityRef.current = cruiseVelocity;
       scrollFrameTimeRef.current = 0;
       return;
     }
 
-    scrollTargetRef.current = target;
     if (scrollFrameTimeRef.current === 0) {
       scrollPositionRef.current = transcript.scrollTop;
       scrollVelocityRef.current = Math.abs(target - scrollPositionRef.current) <= lineHeight * 1.5 ? cruiseVelocity : 0;
@@ -2719,7 +2716,6 @@ export function App() {
       activeSegmentIndexRef.current = -1;
       lastTrackedWordIndexRef.current = -1;
       lastTrackedAudioTimeRef.current = -1;
-      scrollTargetRef.current = 0;
       scrollFrameTimeRef.current = 0;
       scrollPositionRef.current = 0;
       scrollVelocityRef.current = 0;

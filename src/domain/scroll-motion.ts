@@ -1,4 +1,3 @@
-const DEFAULT_TIME_CONSTANT_MS = 160;
 export const CONTINUOUS_SCROLL_ANCHOR = 0.58;
 const CRUISE_LINES_BEFORE = 4;
 const CRUISE_LINES_AFTER = 5;
@@ -27,13 +26,6 @@ export interface ContinuousTimelineScrollResult {
 export interface TeleprompterScrollState {
   position: number;
   velocity: number;
-}
-
-export function nextSmoothScrollPosition(current: number, target: number, elapsedMs: number, timeConstantMs = DEFAULT_TIME_CONSTANT_MS): number {
-  if (!Number.isFinite(current) || !Number.isFinite(target)) return target;
-  if (elapsedMs <= 0) return current;
-  const factor = 1 - Math.exp(-elapsedMs / Math.max(1, timeConstantMs));
-  return current + (target - current) * factor;
 }
 
 /**
