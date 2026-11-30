@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { anchoredScrollTop, centeredScrollTop, findActiveIndex } from '../src/domain/timeline';
+import { anchoredScrollTop, findActiveIndex } from '../src/domain/timeline';
 
 describe('findActiveIndex', () => {
   const items = [
@@ -12,14 +12,6 @@ describe('findActiveIndex', () => {
     expect(findActiveIndex(items, 0.2)).toBe(0);
     expect(findActiveIndex(items, 0.6)).toBe(-1);
     expect(findActiveIndex(items, 1.2)).toBe(2);
-  });
-});
-
-describe('centeredScrollTop', () => {
-  it('centra dentro del contenedor sin desplazar fuera de sus límites', () => {
-    expect(centeredScrollTop(500, 50, 300, 1000)).toBe(375);
-    expect(centeredScrollTop(20, 40, 300, 1000)).toBe(0);
-    expect(centeredScrollTop(1400, 40, 300, 1000)).toBe(1000);
   });
 });
 

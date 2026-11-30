@@ -397,9 +397,18 @@ button.import-button { color: inherit; }
   overscroll-behavior: contain;
 }
 
-.transcript-spacer {
-  width: 100%;
-  pointer-events: none;
+.transcript-block {
+  display: block;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 12rem;
+}
+
+.transcript-block:has(.word.active) {
+  content-visibility: visible;
+}
+
+.transcript.is-measuring .transcript-block {
+  content-visibility: visible;
 }
 
 .word {

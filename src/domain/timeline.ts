@@ -18,16 +18,6 @@ export function findActiveIndex(items: readonly TimedItem[], time: number): numb
   return -1;
 }
 
-export function centeredScrollTop(
-  elementTop: number,
-  elementHeight: number,
-  viewportHeight: number,
-  maxScrollTop: number,
-): number {
-  const target = elementTop + elementHeight / 2 - viewportHeight / 2;
-  return Math.max(0, Math.min(target, maxScrollTop));
-}
-
 export function anchoredScrollTop(
   elementTop: number,
   viewportOffset: number,
