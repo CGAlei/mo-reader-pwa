@@ -33,7 +33,12 @@ import { DEFAULT_SUBTITLE_COLOR, normalizeSubtitleColor } from '../domain/subtit
 import { isCleanTranslation, translationQualityReport } from '../domain/subtitle-integrity';
 import { AUTO_SUBTITLE_FONT_SIZE, normalizeSubtitleFontSize, stepSubtitleFontSize, subtitleFontCss } from '../domain/subtitle-typography';
 import { anchoredScrollTop, findActiveIndex } from '../domain/timeline';
-import { buildLineStartTimes, continuousTimelineScrollTarget, nextSmoothScrollPosition } from '../domain/scroll-motion';
+import {
+  buildLineStartTimes,
+  continuousTimelineScrollTarget,
+  estimateCruiseScrollVelocity,
+  stepTeleprompterScroll,
+} from '../domain/scroll-motion';
 import { hasHanCharacter } from '../domain/tone-annotations';
 import {
   buildTranscriptWindow,
@@ -295,6 +300,7 @@ export function App() {
   const scrollTargetRef = useRef(0);
   const scrollFrameTimeRef = useRef(0);
   const scrollPositionRef = useRef(0);
+  const scrollVelocityRef = useRef(0);
   const transcriptMetricsRef = useRef<TranscriptMetrics | null>(null);
   const lastTranscriptWidthRef = useRef(0);
   const playingRef = useRef(false);
@@ -629,6 +635,7 @@ export function App() {
 
   const stopTranscriptScroll = useCallback(() => {
     scrollFrameTimeRef.current = 0;
+    scrollVelocityRef.current = 0;
     if (transcriptRef.current) scrollPositionRef.current = transcriptRef.current.scrollTop;
   }, []);
 
@@ -636,6 +643,7 @@ export function App() {
     const { fontSize: currentFontSize, fontFamily: currentFontFamily, showTones: currentShowTones, screen: currentScreen } = karaokeConfigRef.current;
     if (currentScreen !== 'reader' || document.hidden) {
       scrollFrameTimeRef.current = 0;
+      scrollVelocityRef.current = 0;
       return;
     }
     const transcript = transcriptRef.current;
@@ -656,8 +664,11 @@ export function App() {
     const positioned = continuousTimelineScrollTarget(metrics, audioTime, viewportHeight, maxScrollTop);
     if (positioned === null) return;
 
-    const { target, lineIndex } = positioned;
+    const { target, lineIndex, lineHeight } = positioned;
     syncWindowForLine(lineIndex);
+
+    const playbackRate = audioRef.current?.playbackRate || 1;
+    const cruiseVelocity = estimateCruiseScrollVelocity(metrics, lineIndex, playbackRate);
 
     const index = activeWordIndexRef.current;
     const previousIndex = lastTrackedWordIndexRef.current;
@@ -672,24 +683,30 @@ export function App() {
       transcript.scrollTop = target;
       scrollPositionRef.current = transcript.scrollTop;
       scrollTargetRef.current = scrollPositionRef.current;
+      scrollVelocityRef.current = cruiseVelocity;
       scrollFrameTimeRef.current = 0;
       return;
     }
 
     scrollTargetRef.current = target;
-    if (scrollFrameTimeRef.current === 0) scrollPositionRef.current = transcript.scrollTop;
+    if (scrollFrameTimeRef.current === 0) {
+      scrollPositionRef.current = transcript.scrollTop;
+      scrollVelocityRef.current = Math.abs(target - scrollPositionRef.current) <= lineHeight * 1.5 ? cruiseVelocity : 0;
+    }
     const elapsed = scrollFrameTimeRef.current ? Math.min(50, now - scrollFrameTimeRef.current) : 16;
     scrollFrameTimeRef.current = now;
-    if (Math.abs(target - scrollPositionRef.current) <= 0.5) return;
 
-    const next = nextSmoothScrollPosition(scrollPositionRef.current, target, elapsed);
-    if (Math.abs(target - next) <= 0.5) {
-      transcript.scrollTop = target;
-      scrollPositionRef.current = target;
-      return;
-    }
-    transcript.scrollTop = next;
-    scrollPositionRef.current = next;
+    const nextState = stepTeleprompterScroll(
+      { position: scrollPositionRef.current, velocity: scrollVelocityRef.current },
+      target,
+      cruiseVelocity,
+      lineHeight,
+      elapsed,
+      maxScrollTop,
+    );
+    scrollPositionRef.current = nextState.position;
+    scrollVelocityRef.current = nextState.velocity;
+    transcript.scrollTop = nextState.position;
   }, [syncWindowForLine]);
 
   const measureTranscriptLayout = useCallback(() => {
@@ -2735,6 +2752,7 @@ export function App() {
       scrollTargetRef.current = 0;
       scrollFrameTimeRef.current = 0;
       scrollPositionRef.current = 0;
+      scrollVelocityRef.current = 0;
       readerPositionRef.current = null;
       transcriptMetricsRef.current = null;
       lastTranscriptWidthRef.current = 0;
