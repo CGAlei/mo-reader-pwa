@@ -246,10 +246,6 @@ function catalogToSessions(
 
 export function App() {
   const initialPreferences = useMemo(() => loadPreferences(DEFAULT_PREFERENCES), []);
-  const toneMarks = useMemo(
-    () => (new URLSearchParams(window.location.search).get('tone-marks') === 'glyph' ? 'glyph' : 'svg'),
-    [],
-  );
   const initialAiSettings = useMemo(() => loadAiSettings(), []);
   const initialSrsSettings = useMemo(() => loadSrsSettings(), []);
   const initialCatalog = useMemo(() => loadLibraryCatalogSync(), []);
@@ -3772,7 +3768,7 @@ export function App() {
       ) : (
         <>
           <div className="reading-workspace">
-          <section className="reader-stage" data-tones={showTones ? 'on' : 'off'} data-tone-marks={toneMarks} style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
+          <section className="reader-stage" data-tones={showTones ? 'on' : 'off'} style={{ '--reader-font-size': `${fontSize}px`, '--reader-font-family': fontFamily } as React.CSSProperties}>
             {excerptSelectionMode ? (
               <div className="reader-hud-slot has-content" aria-live="polite">
                 <aside className="excerpt-selection-bar"><div><strong>Seleccionar texto</strong><span>{excerptSelectionStatus}</span></div><button type="button" disabled={excerptSelectionStart === null || excerptSelectionEnd === null} onClick={() => void copyExcerptSelection()}>Copiar</button><button type="button" disabled={!excerptSelectionText} onClick={() => setContextualExplanationOpen(true)}>Explicar</button><button type="button" onClick={cancelExcerptSelection}>Cancelar</button></aside>
