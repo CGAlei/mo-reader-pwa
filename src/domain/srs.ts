@@ -67,6 +67,49 @@ export function srsCardIsDue(card: SrsCardRecord, now = new Date()): boolean {
   return card.active && Date.parse(card.card.due) <= now.getTime();
 }
 
+export type ReviewRowTone = 'new' | 'due' | 'overdue' | 'scheduled' | 'unknown';
+
+export interface ReviewRowInfo {
+  tone: ReviewRowTone;
+  label: string;
+  urgent: boolean;
+  dueMs: number;
+  /** Color de la barra SRS: paleta de tonos usada como semáforo, no como tono. */
+  railTone: 0 | 1 | 2 | 3 | 4;
+}
+
+const REVIEW_MINUTE_MS = 60_000;
+const REVIEW_HOUR_MS = 3_600_000;
+const REVIEW_DAY_MS = 86_400_000;
+
+/**
+ * Resumen compacto del estado de repaso para la lista de Mis palabras.
+ * `urgent` controla la intensidad de la barra y el lavado de fila: nueva,
+ * vencida o a punto de vencer; el resto queda como programada.
+ */
+export function reviewRowInfo(card: SrsCardRecord, nowMs = Date.now()): ReviewRowInfo {
+  const dueMs = Date.parse(card.card.due);
+  if (!Number.isFinite(dueMs)) return { tone: 'unknown', label: 'Sin fecha', urgent: false, dueMs: Number.NaN, railTone: 0 };
+  if (card.card.reps === 0) return { tone: 'new', label: 'Nueva', urgent: true, dueMs, railTone: 2 };
+  const remaining = dueMs - nowMs;
+  if (remaining <= 0) {
+    const overdueDays = Math.floor(-remaining / REVIEW_DAY_MS);
+    return {
+      tone: overdueDays >= 1 ? 'overdue' : 'due',
+      label: overdueDays >= 1 ? `Hace ${overdueDays} d` : 'Hoy',
+      urgent: true,
+      dueMs,
+      railTone: overdueDays >= 1 ? 1 : 2,
+    };
+  }
+  const minutes = Math.ceil(remaining / REVIEW_MINUTE_MS);
+  if (minutes < 60) return { tone: 'scheduled', label: `En ${Math.max(1, minutes)} min`, urgent: true, dueMs, railTone: 2 };
+  const hours = Math.ceil(remaining / REVIEW_HOUR_MS);
+  if (hours < 24) return { tone: 'scheduled', label: `En ${hours} h`, urgent: hours <= 2, dueMs, railTone: hours <= 2 ? 2 : 3 };
+  const days = Math.ceil(remaining / REVIEW_DAY_MS);
+  return { tone: 'scheduled', label: `En ${days} d`, urgent: false, dueMs, railTone: days <= 7 ? 3 : 4 };
+}
+
 export function reviewReason(card: SrsCardRecord, record: WordRecord, now = new Date()): string {
   if (srsCardIsNew(card)) return record.tags[0] ? `Nueva · ${record.tags[0]}` : 'Nueva para repasar';
   const days = Math.floor((now.getTime() - Date.parse(card.card.due)) / 86_400_000);

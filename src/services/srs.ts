@@ -1,7 +1,9 @@
 import { createEmptyCard, fsrs, Rating, type Card, type CardInput, type Grade } from 'ts-fsrs';
+import type { DictionaryEntry } from '../domain/models';
 import { DEFAULT_SRS_SETTINGS, normalizeSrsSettings, type SrsCardRecord, type SrsRating, type SrsReviewLogRecord, type SrsSettings, type StoredFsrsCard } from '../domain/srs';
 import { markBackupDirty } from './backup-status';
 import { DATABASE_STORES, openMoReaderDatabase } from './database';
+import { createEmptyWordRecord } from './word-records';
 
 const SETTINGS_KEY = 'mo-reader-srs-settings-v1';
 
@@ -40,20 +42,39 @@ export async function getAllSrsCards(): Promise<SrsCardRecord[]> {
   } finally { database.close(); }
 }
 
-export async function setWordReviewActive(word: string, active: boolean): Promise<SrsCardRecord> {
+/**
+ * Activa o suspende el repaso de una palabra. Al activar desde una ficha que
+ * no pertenece todavía a la colección, crea también el registro activo: la
+ * cola de repaso filtra por `WordRecord.collectionStatus === 'active'`, así que
+ * una tarjeta sin registro nunca aparecería. Desactivar nunca borra la tarjeta:
+ * conserva el progreso FSRS para poder reanudarlo.
+ */
+export async function setWordReviewActive(word: string, active: boolean, entry?: DictionaryEntry): Promise<SrsCardRecord> {
+  const key = word.trim();
   const database = await openMoReaderDatabase();
   const now = new Date();
+  const ensureWordRecord = active && Boolean(entry) && key.length > 0;
   try {
     const result = await new Promise<SrsCardRecord>((resolve, reject) => {
-      const transaction = database.transaction(DATABASE_STORES.srsCards, 'readwrite');
+      const transaction = database.transaction(
+        ensureWordRecord ? [DATABASE_STORES.srsCards, DATABASE_STORES.wordRecords] : DATABASE_STORES.srsCards,
+        'readwrite',
+      );
       const store = transaction.objectStore(DATABASE_STORES.srsCards);
-      const request = store.get(word.trim());
+      if (ensureWordRecord) {
+        const records = transaction.objectStore(DATABASE_STORES.wordRecords);
+        const recordRequest = records.get(key);
+        recordRequest.onsuccess = () => {
+          if (!recordRequest.result) records.put(createEmptyWordRecord(key, now.toISOString(), entry), key);
+        };
+      }
+      const request = store.get(key);
       let next: SrsCardRecord;
       request.onsuccess = () => {
         const current = request.result as SrsCardRecord | undefined;
         next = current
           ? { ...normalizeSrsCard(current), active, suspendedAt: active ? undefined : now.toISOString() }
-          : { version: 1, word: word.trim(), enrolledAt: now.toISOString(), active, suspendedAt: active ? undefined : now.toISOString(), card: serializeCard(createEmptyCard(now)) };
+          : { version: 1, word: key, enrolledAt: now.toISOString(), active, suspendedAt: active ? undefined : now.toISOString(), card: serializeCard(createEmptyCard(now)) };
         store.put(next, next.word);
       };
       transaction.oncomplete = () => resolve(next!);

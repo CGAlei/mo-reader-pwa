@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { splitMeanings } from '../domain/hud';
 import { hasLexicalEntry as hasLexicalEntryValue } from '../domain/dictionary-entry';
 import { buildWordMemoryMap } from '../domain/word-memory-map';
@@ -23,6 +23,10 @@ interface WordDetailsModalProps {
   audioError: string;
   canGenerate: boolean;
   favorite: boolean;
+  reviewActive: boolean;
+  reviewResumable: boolean;
+  reviewBlocked: boolean;
+  reviewLoading: boolean;
   fontFamily: string;
   wordTtsPreference: WordTtsPreference;
   wordTtsVoice: string;
@@ -57,6 +61,7 @@ interface WordDetailsModalProps {
   onGenerate(): void;
   onAudioAction(): void;
   onToggleFavorite(): void;
+  onSetReview(active: boolean): Promise<void>;
   onRequestReferences(force?: boolean): void;
   onContinueReferences(): void;
   onShowMoreReferences(): void;
@@ -142,17 +147,32 @@ async function copyText(text: string): Promise<void> {
   area.remove();
 }
 
-export function WordDetailsModal({ entry, savedWords, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, fontFamily, wordTtsPreference, wordTtsVoice, references, referencesStatus, referencesError, referencesProgress, referencesLimitReached, referencesVisibleCount, referencesLibraryAvailable, availableSessionIds, playingReferenceId, referenceAudioStatus, referenceAudioError, canGenerateReferenceAudio, wordTrail, characterMatches, onTrailSelect, onOpenRelatedWord, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onRequestReferences, onContinueReferences, onShowMoreReferences, onPlayReference, onOpenReferenceInReader, onGenerateReferenceAudio, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
+export function WordDetailsModal({ entry, savedWords, insight, insightStatus, insightError, lexicalStatus, lexicalError, audioStatus, audioError, canGenerate, favorite, reviewActive, reviewResumable, reviewBlocked, reviewLoading, fontFamily, wordTtsPreference, wordTtsVoice, references, referencesStatus, referencesError, referencesProgress, referencesLimitReached, referencesVisibleCount, referencesLibraryAvailable, availableSessionIds, playingReferenceId, referenceAudioStatus, referenceAudioError, canGenerateReferenceAudio, wordTrail, characterMatches, onTrailSelect, onOpenRelatedWord, tutorRecord, tutorStatus, tutorError, tutorAudioStatus, tutorAudioError, tutorSuggestions, canGenerateTutor, canSynthesizeTutorAudio, onWordTtsPreferenceChange, onClose, onOpenSettings, onGenerateLexical, onGenerate, onAudioAction, onToggleFavorite, onSetReview, onRequestReferences, onContinueReferences, onShowMoreReferences, onPlayReference, onOpenReferenceInReader, onGenerateReferenceAudio, onGenerateTutor, onTutorAudioAction, onTutorImportAudio, onTutorToggleFavorite }: WordDetailsModalProps) {
   const [view, setView] = useState<'dictionary' | 'insight' | 'references' | 'tutor'>('dictionary');
   const [ttsSelectorOpen, setTtsSelectorOpen] = useState(false);
   const [tutorComparison, setTutorComparison] = useState('');
   const [tutorQuestion, setTutorQuestion] = useState('');
   const [tutorCopyStatus, setTutorCopyStatus] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState<{ message: string; undoTo: boolean } | null>(null);
+  const [reviewError, setReviewError] = useState('');
+  const reviewTimerRef = useRef<number | null>(null);
+  const clearReviewTimer = () => {
+    if (reviewTimerRef.current !== null) {
+      window.clearTimeout(reviewTimerRef.current);
+      reviewTimerRef.current = null;
+    }
+  };
   useLayoutEffect(() => {
     // La palabra cambió: nunca heredar Oraciones/Tutor/insight de la anterior.
     setView('dictionary');
     setTtsSelectorOpen(false);
+    clearReviewTimer();
+    setReviewBusy(false);
+    setReviewNotice(null);
+    setReviewError('');
   }, [entry.hanzi]);
+  useEffect(() => clearReviewTimer, []);
   const tutorFileRef = useRef<HTMLInputElement>(null);
   const meanings = useMemo(() => splitMeanings(entry.meaning, 3), [entry.meaning]);
   const hasLexicalEntry = hasLexicalEntryValue(entry);
@@ -198,6 +218,46 @@ export function WordDetailsModal({ entry, savedWords, insight, insightStatus, in
     if (!tutorRecord) return;
     try { await copyText([tutorRecord.explanationZh, tutorRecord.huamianZh].filter(Boolean).join('\n\n')); setTutorCopyStatus('Texto copiado.'); }
     catch { setTutorCopyStatus('No se pudo copiar.'); }
+  };
+
+  const reviewTitle = reviewBlocked
+    ? 'Restaura la palabra en Mis palabras para añadirla a repaso'
+    : reviewBusy || reviewLoading
+      ? 'Actualizando repaso…'
+      : reviewActive
+        ? 'Quitar de repaso · conserva el progreso'
+        : reviewResumable
+          ? 'Reanudar repaso'
+          : 'Añadir a repaso';
+
+  const showReviewNotice = (message: string, undoTo: boolean) => {
+    clearReviewTimer();
+    setReviewNotice({ message, undoTo });
+    reviewTimerRef.current = window.setTimeout(() => {
+      setReviewNotice(null);
+      reviewTimerRef.current = null;
+    }, 6_000);
+  };
+
+  const changeReview = async (active: boolean) => {
+    if (reviewBusy) return;
+    setReviewBusy(true);
+    setReviewError('');
+    try {
+      await onSetReview(active);
+      showReviewNotice(
+        active
+          ? reviewResumable
+            ? 'Repaso reanudado · la tarjeta conserva su avance.'
+            : 'Añadida · primera revisión disponible.'
+          : 'Quitada de repaso · el progreso se conserva.',
+        !active,
+      );
+    } catch {
+      setReviewError('No se pudo actualizar el repaso. Inténtalo de nuevo.');
+    } finally {
+      setReviewBusy(false);
+    }
   };
 
   return (
@@ -252,6 +312,17 @@ export function WordDetailsModal({ entry, savedWords, insight, insightStatus, in
             aria-label={audioStatus === 'playing' ? 'Pausar explicación' : insight?.audio ? 'Reproducir explicación' : 'Generar explicación de audio'}
           >
             {audioStatus === 'loading' ? '…' : audioStatus === 'playing' ? 'Ⅱ' : audioStatus === 'error' ? '!' : insight?.audio ? '▶' : '♪'}
+          </button>
+          <button
+            className={`word-review${reviewActive ? ' active' : reviewResumable ? ' resumable' : ''}`}
+            type="button"
+            disabled={reviewBlocked || reviewBusy || reviewLoading}
+            aria-pressed={reviewActive}
+            aria-label={reviewTitle}
+            title={reviewTitle}
+            onClick={() => void changeReview(!reviewActive)}
+          >
+            <UiIcon name="review" />
           </button>
           <button className={favorite ? 'word-favorite active' : 'word-favorite'} type="button" onClick={onToggleFavorite} aria-label={favorite ? 'Quitar de favoritos' : 'Marcar como favorita'}>{favorite ? '★' : '☆'}</button>
         </div>
@@ -489,6 +560,21 @@ export function WordDetailsModal({ entry, savedWords, insight, insightStatus, in
           {([['auto', 'Automático', 'ElevenLabs con respaldo en Azure'], ['azure-speech', 'Azure', 'Usar únicamente la voz Azure configurada'], ['elevenlabs', 'ElevenLabs', 'Usar únicamente la voz ElevenLabs configurada']] as const).map(([value, label, detail]) => <button className={wordTtsPreference === value ? 'active' : ''} type="button" key={value} onClick={() => { onWordTtsPreferenceChange(value); setTtsSelectorOpen(false); }}><b>{label}</b><span>{detail}</span></button>)}
         </div>}
       </section>
+      {reviewNotice && (
+        <div
+          className="word-review-toast"
+          role="status"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <span>{reviewNotice.message}</span>
+          <button type="button" onClick={() => void changeReview(reviewNotice.undoTo)}>Deshacer</button>
+        </div>
+      )}
+      {reviewError && (
+        <div className="word-review-toast is-error" role="alert" onClick={(event) => event.stopPropagation()}>
+          <span>{reviewError}</span>
+        </div>
+      )}
     </div>
   );
 }

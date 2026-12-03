@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WordRecord } from '../src/domain/enrichment';
-import { buildReviewQueue, DEFAULT_SRS_SETTINGS, normalizeSrsSettings, reviewReason, type SrsCardRecord } from '../src/domain/srs';
+import { buildReviewQueue, DEFAULT_SRS_SETTINGS, normalizeSrsSettings, reviewReason, reviewRowInfo, type SrsCardRecord } from '../src/domain/srs';
 import { previewReviewIntervals } from '../src/services/srs';
 
 const now = new Date('2026-09-03T12:00:00.000Z');
@@ -46,5 +46,29 @@ describe('cola de repaso SRS', () => {
     expect(intervals.hard).toBeGreaterThan(intervals.again);
     expect(intervals.good).toBeGreaterThan(intervals.hard);
     expect(intervals.easy).toBeGreaterThan(86_400_000);
+  });
+});
+
+describe('estado de repaso para la lista', () => {
+  const nowMs = now.getTime();
+  const scheduled = (due: string, reps = 3) => card('词', { card: { ...card('词').card, due, reps } });
+
+  it('marca como nueva y urgente una tarjeta sin revisiones', () => {
+    expect(reviewRowInfo(scheduled('2026-09-03T10:00:00.000Z', 0), nowMs)).toMatchObject({ tone: 'new', label: 'Nueva', urgent: true, railTone: 2 });
+  });
+
+  it('distingue vence hoy de atrasada', () => {
+    expect(reviewRowInfo(scheduled('2026-09-03T10:00:00.000Z'), nowMs)).toMatchObject({ tone: 'due', label: 'Hoy', urgent: true, railTone: 2 });
+    expect(reviewRowInfo(scheduled('2026-08-31T12:00:00.000Z'), nowMs)).toMatchObject({ tone: 'overdue', label: 'Hace 3 d', urgent: true, railTone: 1 });
+  });
+
+  it('etiqueta los próximos vencimientos en minutos, horas o días', () => {
+    expect(reviewRowInfo(scheduled('2026-09-03T12:40:00.000Z'), nowMs)).toMatchObject({ tone: 'scheduled', label: 'En 40 min', urgent: true, railTone: 2 });
+    expect(reviewRowInfo(scheduled('2026-09-06T12:00:00.000Z'), nowMs)).toMatchObject({ tone: 'scheduled', label: 'En 3 d', urgent: false, railTone: 3 });
+    expect(reviewRowInfo(scheduled('2026-10-03T12:00:00.000Z'), nowMs)).toMatchObject({ tone: 'scheduled', label: 'En 30 d', urgent: false, railTone: 4 });
+  });
+
+  it('no rompe con una fecha de vencimiento inválida', () => {
+    expect(reviewRowInfo(scheduled('fecha-rota'), nowMs)).toMatchObject({ tone: 'unknown', label: 'Sin fecha', urgent: false, railTone: 0 });
   });
 });

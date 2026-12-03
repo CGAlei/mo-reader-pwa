@@ -511,6 +511,20 @@ export function App() {
     () => parsed ? buildHudTimeline(parsed.words, effectiveDictionary) : [],
     [effectiveDictionary, parsed],
   );
+  const wordModalRecord = useMemo(
+    () => (wordModalEntry ? wordRecords.find((record) => record.word === wordModalEntry.hanzi) ?? null : null),
+    [wordModalEntry, wordRecords],
+  );
+  const wordModalReviewCard = useMemo(
+    () => (wordModalEntry ? srsCards.find((card) => card.word === wordModalEntry.hanzi) ?? null : null),
+    [srsCards, wordModalEntry],
+  );
+  const activeReviewCards = useMemo(() => {
+    const cards = new Map<string, SrsCardRecord>();
+    for (const card of srsCards) if (card.active) cards.set(card.word, card);
+    return cards;
+  }, [srsCards]);
+  const reviewWords = useMemo(() => new Set(activeReviewCards.keys()), [activeReviewCards]);
 
   renderedWordCountRef.current = renderedWordCount;
   transcriptWindowRef.current = transcriptWindow;
@@ -1451,6 +1465,13 @@ export function App() {
     try { setSrsCards(await getAllSrsCards()); }
     finally { setSrsLoading(false); }
   }, []);
+
+  // La ficha debe conocer el estado real del repaso aunque el usuario no haya
+  // abierto Mis palabras o Repaso en esta sesión.
+  useEffect(() => {
+    if (!wordModalEntry) return;
+    void refreshSrsCards();
+  }, [refreshSrsCards, wordModalEntry?.hanzi]);
 
   const captureReaderPosition = useCallback(() => {
     const transcript = transcriptRef.current;
@@ -3395,6 +3416,16 @@ export function App() {
     setSrsCards((cards) => cards.some((card) => card.word === updated.word) ? cards.map((card) => card.word === updated.word ? updated : card) : [...cards, updated]);
   }, [srsCards]);
 
+  const setModalReviewActive = useCallback(async (active: boolean) => {
+    const entry = wordModalEntry;
+    if (!entry) return;
+    const updated = await setWordReviewActive(entry.hanzi, active, entry);
+    setSrsCards((cards) => cards.some((card) => card.word === updated.word) ? cards.map((card) => card.word === updated.word ? updated : card) : [...cards, updated]);
+    // Una palabra que no pertenecía a la colección acaba de recibir su registro
+    // activo en la misma operación: refrescamos para que Mis palabras la vea.
+    if (active && !wordModalRecord) void refreshWordRecords();
+  }, [refreshWordRecords, wordModalEntry, wordModalRecord]);
+
   const updateSrsSettings = useCallback((settings: SrsSettings) => {
     setSrsSettings(settings);
     saveSrsSettings(settings);
@@ -3745,12 +3776,12 @@ export function App() {
       ) : screen === 'review' ? (
         <SrsReviewScreen cards={srsCards} records={wordRecords} settings={srsSettings} loading={srsLoading || wordRecordsLoading} playingWord={collectionPlayingWord} collocationFavoriteWords={favoriteWords} onBack={closeReview} onSettingsChange={updateSrsSettings} onLoadInsight={loadWordInsight} onRate={rateReviewCard} onPlay={(record) => void playCollectionAudio(record)} onLoadAudio={loadInsightAudio} onLoadCollocationAudio={loadCollocationAudio} onCollocationPlayed={(key) => void recordCollocationPlayed(key)} onLoadTutorAudio={loadTutorAudio} />
       ) : screen === 'words' ? (
-        <WordCollectionScreen records={wordRecords} reviewWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))} referenceWords={referenceWords} tutorWords={tutorWords} collocationAudioWords={collocationAudioWords} tutorAudioWords={tutorAudioWords} collectionAudio={collectionAudio} loading={wordRecordsLoading} playingWord={collectionPlayingWord} canClassify={Boolean(aiSecrets.openRouterApiKey.trim())} onBack={closeWordCollection} onOpen={openCollectionWord} onConsultWord={openFreeWord} onToggleFavorite={toggleRecordFavorite} onPlayInsightAudio={(word) => void playCollectionInsightAudio(word)} onPlayCollocationAudio={(key, word) => void playCollectionCollocationAudio(key, word)} onPlayTutorAudio={(key, word) => void playCollectionTutorAudio(key, word)} onUpdateOrganization={organizeCollectionWord} onDelete={deleteCollectionWord} onClassify={classifyCollectionWord} onToggleReview={toggleCollectionReview} onCreateMission={() => setReusePackageSource('collection')} />
+        <WordCollectionScreen records={wordRecords} reviewCards={activeReviewCards} referenceWords={referenceWords} tutorWords={tutorWords} collocationAudioWords={collocationAudioWords} tutorAudioWords={tutorAudioWords} collectionAudio={collectionAudio} loading={wordRecordsLoading} playingWord={collectionPlayingWord} canClassify={Boolean(aiSecrets.openRouterApiKey.trim())} onBack={closeWordCollection} onOpen={openCollectionWord} onConsultWord={openFreeWord} onToggleFavorite={toggleRecordFavorite} onPlayInsightAudio={(word) => void playCollectionInsightAudio(word)} onPlayCollocationAudio={(key, word) => void playCollectionCollocationAudio(key, word)} onPlayTutorAudio={(key, word) => void playCollectionTutorAudio(key, word)} onUpdateOrganization={organizeCollectionWord} onDelete={deleteCollectionWord} onClassify={classifyCollectionWord} onToggleReview={toggleCollectionReview} onCreateMission={() => setReusePackageSource('collection')} />
       ) : screen === 'interact' ? (
         <InteractScreen
           records={wordRecords}
           dictionary={effectiveDictionary}
-          dueWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))}
+          dueWords={reviewWords}
           settings={aiSettings}
           secrets={aiSecrets}
           onBack={closeInteract}
@@ -3851,9 +3882,9 @@ export function App() {
         </>
       )}
       <Suspense fallback={null}>
-      {wordModalEntry && <WordDetailsModal entry={wordModalEntry} savedWords={savedWords} insight={wordModalInsight} wordTrail={wordModalTrail} characterMatches={wordModalCharacterMatches} onTrailSelect={goToWordModalTrail} onOpenRelatedWord={openRelatedWordModal} insightStatus={insightStatus} insightError={insightError} lexicalStatus={lexicalStatus} lexicalError={lexicalError} audioStatus={insightAudioStatus} audioError={insightAudioError} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} favorite={wordRecords.find((record) => record.word === wordModalEntry.hanzi)?.favorite ?? false} fontFamily={fontFamily} wordTtsPreference={wordTtsPreference} wordTtsVoice={wordTtsPreference === 'azure-speech' ? aiSettings.azureVoice : wordTtsPreference === 'elevenlabs' ? (aiSettings.elevenLabsVoiceName || 'ElevenLabs') : 'Automático'} references={sortedReferences} referencesStatus={referencesStatus} referencesError={referencesError} referencesProgress={referencesProgress} referencesLimitReached={referencesLimitReached} referencesVisibleCount={referencesVisibleCount} referencesLibraryAvailable={sessions.length > 0} availableSessionIds={availableSessionIds} playingReferenceId={playingReferenceId} referenceAudioStatus={referenceAudioStatus} referenceAudioError={referenceAudioError} canGenerateReferenceAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onWordTtsPreferenceChange={updateWordTtsPreference} onClose={closeWordModal} onOpenSettings={openAiSettings} onGenerateLexical={() => void generateCurrentLexicalEntry()} onGenerate={() => void generateCurrentInsight()} onAudioAction={() => void handleInsightAudio()} onToggleFavorite={() => void toggleModalFavorite()} onRequestReferences={requestReferences} onContinueReferences={continueReferences} onShowMoreReferences={showMoreReferences} onPlayReference={playReferenceAudio} onOpenReferenceInReader={openReferenceInReader} onGenerateReferenceAudio={(reference) => void generateReferenceTts(reference)} tutorRecord={tutorRecord} tutorStatus={tutorStatus} tutorError={tutorError} tutorAudioStatus={tutorAudioStatus} tutorAudioError={tutorAudioError} tutorSuggestions={tutorSuggestions} canGenerateTutor={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeTutorAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerateTutor={(words, question) => void generateCurrentTutor(words, question)} onTutorAudioAction={() => void handleTutorAudio()} onTutorImportAudio={(file) => void importTutorAudio(file)} onTutorToggleFavorite={() => void toggleCurrentTutorFavorite()} />}
+      {wordModalEntry && <WordDetailsModal entry={wordModalEntry} savedWords={savedWords} insight={wordModalInsight} wordTrail={wordModalTrail} characterMatches={wordModalCharacterMatches} onTrailSelect={goToWordModalTrail} onOpenRelatedWord={openRelatedWordModal} insightStatus={insightStatus} insightError={insightError} lexicalStatus={lexicalStatus} lexicalError={lexicalError} audioStatus={insightAudioStatus} audioError={insightAudioError} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} favorite={wordModalRecord?.favorite ?? false} reviewActive={Boolean(wordModalReviewCard?.active)} reviewResumable={Boolean(wordModalReviewCard && !wordModalReviewCard.active)} reviewBlocked={Boolean(wordModalRecord && wordModalRecord.collectionStatus !== 'active')} reviewLoading={srsLoading} fontFamily={fontFamily} wordTtsPreference={wordTtsPreference} wordTtsVoice={wordTtsPreference === 'azure-speech' ? aiSettings.azureVoice : wordTtsPreference === 'elevenlabs' ? (aiSettings.elevenLabsVoiceName || 'ElevenLabs') : 'Automático'} references={sortedReferences} referencesStatus={referencesStatus} referencesError={referencesError} referencesProgress={referencesProgress} referencesLimitReached={referencesLimitReached} referencesVisibleCount={referencesVisibleCount} referencesLibraryAvailable={sessions.length > 0} availableSessionIds={availableSessionIds} playingReferenceId={playingReferenceId} referenceAudioStatus={referenceAudioStatus} referenceAudioError={referenceAudioError} canGenerateReferenceAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onWordTtsPreferenceChange={updateWordTtsPreference} onClose={closeWordModal} onOpenSettings={openAiSettings} onGenerateLexical={() => void generateCurrentLexicalEntry()} onGenerate={() => void generateCurrentInsight()} onAudioAction={() => void handleInsightAudio()} onToggleFavorite={() => void toggleModalFavorite()} onSetReview={setModalReviewActive} onRequestReferences={requestReferences} onContinueReferences={continueReferences} onShowMoreReferences={showMoreReferences} onPlayReference={playReferenceAudio} onOpenReferenceInReader={openReferenceInReader} onGenerateReferenceAudio={(reference) => void generateReferenceTts(reference)} tutorRecord={tutorRecord} tutorStatus={tutorStatus} tutorError={tutorError} tutorAudioStatus={tutorAudioStatus} tutorAudioError={tutorAudioError} tutorSuggestions={tutorSuggestions} canGenerateTutor={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeTutorAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerateTutor={(words, question) => void generateCurrentTutor(words, question)} onTutorAudioAction={() => void handleTutorAudio()} onTutorImportAudio={(file) => void importTutorAudio(file)} onTutorToggleFavorite={() => void toggleCurrentTutorFavorite()} />}
       {sessionExportOpen && activeSession && parsed && <SessionExportModal sessionName={activeSession.name} parsed={parsed} dictionary={effectiveDictionary} onCreateMission={() => { setSessionExportOpen(false); setReusePackageSource('session'); }} onClose={() => setSessionExportOpen(false)} />}
-      {reusePackageSource && <ReusePackageModal records={wordRecords} reviewWords={new Set(srsCards.filter((card) => card.active).map((card) => card.word))} parsed={parsed ?? undefined} sessionName={activeSession?.name} initialScope={reusePackageSource} onClose={() => setReusePackageSource(null)} onGenerateSession={generateDerivedSession} />}
+      {reusePackageSource && <ReusePackageModal records={wordRecords} reviewWords={reviewWords} parsed={parsed ?? undefined} sessionName={activeSession?.name} initialScope={reusePackageSource} onClose={() => setReusePackageSource(null)} onGenerateSession={generateDerivedSession} />}
       {textReviewRequest && <GeneratedTextReviewModal text={textReviewRequest.text} model={textReviewRequest.model} onCancel={closeGeneratedTextReview} onAccept={acceptGeneratedTextReview} />}
       {uploadedAudioOpen && <UploadedAudioSessionModal onClose={() => setUploadedAudioOpen(false)} onCreate={createSessionFromUploadedAudio} />}
       {contextualExplanationOpen && savedContextualExplanation ? <ContextualExplanationModal fragment={savedContextualExplanation.fragment} words={[]} canGenerate={false} canSynthesizeAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerate={async () => savedContextualExplanation} onLoadSaved={async () => savedContextualExplanation} onLoadAudio={loadSavedContextualAudio} onGenerateAudio={generateSavedContextualAudio} onAudioPlayed={recordContextualAudioPlayed} initialResult={savedContextualExplanation} readOnly onOpenSettings={openAiSettings} onClose={() => { setContextualExplanationOpen(false); setSavedContextualExplanation(null); }} /> : contextualExplanationOpen && excerptSelectionText && <ContextualExplanationModal fragment={excerptSelectionText} words={excerptSelectionWords} modelLabel={getTextModel(aiSettings.openRouterContextModel)?.label ?? aiSettings.openRouterContextModel} canGenerate={Boolean(aiSecrets.openRouterApiKey.trim())} canSynthesizeAudio={canSynthesizeWithFallback(aiSettings, aiSecrets)} onGenerate={explainExcerptSelection} onLoadSaved={loadSavedExcerptExplanation} onLoadAudio={loadSavedContextualAudio} onGenerateAudio={generateSavedContextualAudio} onAudioPlayed={recordContextualAudioPlayed} onOpenSettings={() => { setContextualExplanationOpen(false); openAiSettings(); }} onClose={() => setContextualExplanationOpen(false)} />}

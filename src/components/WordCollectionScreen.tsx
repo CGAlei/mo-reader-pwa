@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PART_OF_SPEECH_LABELS, type WordCollectionStatus, type WordRecord } from '../domain/enrichment';
 import { isFreeLookupQuery, matchesWordSearch, queryWordRecords, type SortDirection, type WordContentFilter, type WordPeriod, type WordSort, type WordStateFilter, type WordSyllableFilter } from '../domain/word-collection';
+import { reviewRowInfo, type ReviewRowInfo, type SrsCardRecord } from '../domain/srs';
 import { firstMeanings } from '../domain/hud';
 import { UiIcon } from './UiIcon';
 import { WordAudioSheet } from './WordAudioSheet';
 
 interface WordCollectionScreenProps {
   records: WordRecord[];
-  reviewWords: Set<string>;
+  reviewCards: ReadonlyMap<string, SrsCardRecord>;
   referenceWords: ReadonlySet<string>;
   tutorWords: ReadonlySet<string>;
   collocationAudioWords: ReadonlySet<string>;
@@ -46,7 +47,7 @@ function normalizedTags(value: string): string[] {
   return [...new Set(value.split(',').map((tag) => tag.trim()).filter(Boolean))].slice(0, 12);
 }
 
-export function WordCollectionScreen({ records, reviewWords, referenceWords, tutorWords, collocationAudioWords, tutorAudioWords, collectionAudio, loading, playingWord, onBack, onOpen, onConsultWord, onToggleFavorite, onPlayInsightAudio, onPlayCollocationAudio, onPlayTutorAudio, onUpdateOrganization, onDelete, canClassify, onClassify, onToggleReview, onCreateMission }: WordCollectionScreenProps) {
+export function WordCollectionScreen({ records, reviewCards, referenceWords, tutorWords, collocationAudioWords, tutorAudioWords, collectionAudio, loading, playingWord, onBack, onOpen, onConsultWord, onToggleFavorite, onPlayInsightAudio, onPlayCollocationAudio, onPlayTutorAudio, onUpdateOrganization, onDelete, canClassify, onClassify, onToggleReview, onCreateMission }: WordCollectionScreenProps) {
   const [search, setSearch] = useState('');
   const [period, setPeriod] = useState<WordPeriod>('30d');
   const [state, setState] = useState<WordStateFilter>('all');
@@ -70,6 +71,21 @@ export function WordCollectionScreen({ records, reviewWords, referenceWords, tut
   const holdRef = useRef<{ pointerId: number; timer: number } | null>(null);
   const suppressOpenRef = useRef(false);
   const batchStopRef = useRef(false);
+  const reviewSummary = useMemo(() => {
+    const entries = new Map<string, ReviewRowInfo>();
+    let due = 0;
+    const nowMs = Date.now();
+    for (const record of records) {
+      if (record.collectionStatus !== 'active') continue;
+      const card = reviewCards.get(record.word);
+      if (!card) continue;
+      const info = reviewRowInfo(card, nowMs);
+      entries.set(record.word, info);
+      if (info.tone === 'new' || info.tone === 'due' || info.tone === 'overdue') due += 1;
+    }
+    return { entries, total: entries.size, due };
+  }, [records, reviewCards]);
+  const reviewWords = useMemo(() => new Set(reviewSummary.entries.keys()), [reviewSummary]);
   const visible = useMemo(() => queryWordRecords(records, { search, period, state, content, sort, direction, syllables, referenceWords, tutorWords, reviewWords }), [content, direction, period, records, referenceWords, reviewWords, search, sort, state, syllables, tutorWords]);
   const normalizedSearch = search.trim();
   const hasRecordMatch = useMemo(() => records.some((record) => matchesWordSearch(record, search)), [records, search]);
@@ -207,6 +223,21 @@ export function WordCollectionScreen({ records, reviewWords, referenceWords, tut
         </div>
         <div className="word-filter-row compact-filter-bar" aria-label="Filtros de colección">
           <label className="compact-select" title="Estado"><UiIcon name="visibility"/><select aria-label="Estado" value={state} onChange={(event) => { const next = event.currentTarget.value as WordStateFilter; setState(next); if (next === 'review') setPeriod('all'); }}><option value="all">Activas</option><option value="review">En repaso</option><option value="favorite">Favoritas</option><option value="archived">Archivadas</option><option value="ignored">Ignoradas</option></select></label>
+          <button
+            className={`sort-direction word-review-view${state === 'review' ? ' active' : ''}`}
+            type="button"
+            aria-pressed={state === 'review'}
+            aria-label={state === 'review' ? 'Quitar el filtro de repaso' : `${reviewSummary.total > 0 ? `Ver solo las ${reviewSummary.total} palabras en repaso` : 'Ver palabras en repaso'}${reviewSummary.due > 0 ? `. ${reviewSummary.due} para hoy` : ''}`}
+            title={state === 'review' ? 'Quitar el filtro de repaso' : `Ver solo repaso${reviewSummary.total > 0 ? ` · ${reviewSummary.total} en repaso` : ''}${reviewSummary.due > 0 ? ` · ${reviewSummary.due} para hoy` : ''}`}
+            onClick={() => {
+              if (state === 'review') { setState('all'); return; }
+              setState('review');
+              setPeriod('all');
+            }}
+          >
+            <UiIcon name="replay" />
+            {reviewSummary.total > 0 && <span className="word-review-view-count" aria-hidden="true">{reviewSummary.total}</span>}
+          </button>
           <label className="compact-select" title="Contenido"><UiIcon name="layers"/><select aria-label="Contenido" value={content} onChange={(event) => setContent(event.currentTarget.value as WordContentFilter)}><option value="all">Todo el contenido</option><option value="audio">Con audio</option><option value="sentences">Con oraciones</option><option value="tutor">Con tutor</option></select></label>
           <label className="compact-select pos-filter" title="Tipo"><UiIcon name="type"/><select aria-label="Tipo" value={syllables} onChange={(event) => setSyllables(event.currentTarget.value as WordSyllableFilter)}><option value="all">Todas</option><option value="mono">Monosílabos</option><option value="bi">Bisílabos</option><option value="triPlus">Trisílabos o más</option></select></label>
           <label className="compact-select sort-filter" title="Orden"><UiIcon name="order"/><select aria-label="Orden" value={sort} onChange={(event) => setSort(event.currentTarget.value as WordSort)}><option value="recent">Recientes</option><option value="interest">Interés</option><option value="added">Agregadas</option></select></label>
@@ -223,12 +254,33 @@ export function WordCollectionScreen({ records, reviewWords, referenceWords, tut
       </div>
 
       <div className="word-list" aria-live="polite">
-        {loading ? <div className="word-list-empty">Cargando colección…</div> : visible.length === 0 ? <div className="word-list-empty"><strong>{records.length ? 'No hay coincidencias' : 'Todavía no hay palabras'}</strong><span>{records.length ? 'Prueba otro período o filtro.' : 'Los taps y las consultas del lector aparecerán aquí.'}</span></div> : visible.map((record) => (
-          <article className={`word-list-row${selectionMode ? ' selection-mode' : ''}${selectedWords.has(record.word) ? ' selected' : ''}`} key={record.word}>
+        {loading ? <div className="word-list-empty">Cargando colección…</div> : visible.length === 0 ? <div className="word-list-empty"><strong>{records.length ? 'No hay coincidencias' : 'Todavía no hay palabras'}</strong><span>{records.length ? 'Prueba otro período o filtro.' : 'Los taps y las consultas del lector aparecerán aquí.'}</span></div> : visible.map((record) => {
+          const review = reviewSummary.entries.get(record.word) ?? null;
+          const rowClassName = `word-list-row${selectionMode ? ' selection-mode' : ''}${selectedWords.has(record.word) ? ' selected' : ''}${review ? ' is-review' : ''}${review?.urgent ? ' is-urgent' : ''}${review ? ` is-${review.tone}` : ''}${record.favorite ? ' is-favorite' : ''}`;
+          const rowLabel = `Abrir ${record.word}${record.favorite ? '. Favorita' : ''}${review ? `. En repaso, ${review.label.toLowerCase()}` : ''}`;
+          return (
+          <article className={rowClassName} key={record.word}>
+            {review && <span className={`word-row-srs-rail tone-${review.railTone}`} aria-hidden="true" />}
             {selectionMode && <button className="word-select-toggle" type="button" onClick={() => toggleSelected(record.word)} aria-label={`${selectedWords.has(record.word) ? 'Quitar' : 'Seleccionar'} ${record.word}`} aria-pressed={selectedWords.has(record.word)}>{selectedWords.has(record.word) ? '✓' : '○'}</button>}
-            <button className="word-list-main" type="button" onPointerDown={(event) => startHold(event, record)} onPointerMove={cancelHold} onPointerUp={cancelHold} onPointerCancel={cancelHold} onContextMenu={(event) => { event.preventDefault(); openActions(record); }} onClick={() => { if (suppressOpenRef.current) { suppressOpenRef.current = false; return; } onOpen(record); }} aria-label={`Abrir ${record.word}`}>
+            <button className="word-list-main" type="button" onPointerDown={(event) => startHold(event, record)} onPointerMove={cancelHold} onPointerUp={cancelHold} onPointerCancel={cancelHold} onContextMenu={(event) => { event.preventDefault(); openActions(record); }} onClick={() => { if (suppressOpenRef.current) { suppressOpenRef.current = false; return; } onOpen(record); }} aria-label={rowLabel}>
               <strong lang="zh-CN">{record.word}</strong>
-              <span className="word-list-copy"><b>{record.pinyin || '—'}</b><span className="word-list-detail"><small>{firstMeanings(record.meaning, 2) || 'Significado no disponible'}</small>{(record.tags.length > 0 || record.partOfSpeech.length > 0) && <span className="word-row-tags">{record.partOfSpeech.slice(0, 1).map((part) => <i key={part}>{PART_OF_SPEECH_LABELS[part]}</i>)}{record.tags.slice(0, 1).map((tag) => <i key={tag}>{tag}</i>)}</span>}</span></span>
+              <span className={`word-list-copy${review ? ' has-review' : ''}`}>
+                <span className="word-list-pinyin">
+                  <b>{record.pinyin || '—'}</b>
+                  {record.favorite && <span className="word-row-favorite" aria-hidden="true">★</span>}
+                </span>
+                <span className={`word-list-detail${review ? ' has-review' : ''}`}>
+                  <small>{firstMeanings(record.meaning, 2) || 'Significado no disponible'}</small>
+                  {review && (
+                    <span className={`word-row-review${review.urgent ? ' is-urgent' : ''} tone-${review.railTone}`} title={`En repaso · ${review.label}`} aria-hidden="true">
+                      {record.favorite && <span className="word-row-review-star">★</span>}
+                      <span className="word-row-review-glyph">↻</span>
+                      {review.label}
+                    </span>
+                  )}
+                  {(record.tags.length > 0 || record.partOfSpeech.length > 0) && <span className="word-row-tags">{record.partOfSpeech.slice(0, 1).map((part) => <i key={part}>{PART_OF_SPEECH_LABELS[part]}</i>)}{record.tags.slice(0, 1).map((tag) => <i key={tag}>{tag}</i>)}</span>}
+                </span>
+              </span>
               <span className="word-list-meta"><small>{relativeDate(record.lastSeenAt)}</small><i>{record.interestScore} pts</i></span>
             </button>
             <div className="word-list-actions">
@@ -238,7 +290,8 @@ export function WordCollectionScreen({ records, reviewWords, referenceWords, tut
               <button className="word-more" type="button" onClick={() => openActions(record)} aria-label={`Más acciones para ${record.word}`}>⋮</button>
             </div>
           </article>
-        ))}
+          );
+        })}
       </div>
 
       {audioSheetRecord && <WordAudioSheet record={audioSheetRecord} activeAudio={collectionAudio} onPlayInsight={onPlayInsightAudio} onPlayCollocation={onPlayCollocationAudio} onPlayTutor={onPlayTutorAudio} onClose={() => setAudioSheetRecord(null)} />}

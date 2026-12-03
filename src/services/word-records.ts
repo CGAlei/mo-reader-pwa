@@ -41,7 +41,7 @@ export function normalizeWordRecord(record: Partial<WordRecord> & Pick<WordRecor
   };
 }
 
-function emptyRecord(word: string, occurredAt: string, entry?: DictionaryEntry): WordRecord {
+export function createEmptyWordRecord(word: string, occurredAt: string, entry?: DictionaryEntry): WordRecord {
   return {
     version: 2,
     word,
@@ -159,7 +159,7 @@ export async function recordWordInteraction(input: RecordInteractionInput): Prom
       const request = recordStore.get(input.entry.hanzi.trim());
       let nextRecord: WordRecord;
       request.onsuccess = () => {
-        const current = request.result ? normalizeWordRecord(request.result as WordRecord) : emptyRecord(input.entry.hanzi, occurredAt, input.entry);
+        const current = request.result ? normalizeWordRecord(request.result as WordRecord) : createEmptyWordRecord(input.entry.hanzi, occurredAt, input.entry);
         if ((current.collectionStatus === 'archived' || current.collectionStatus === 'ignored') && input.type !== 'organization_changed' && input.type !== 'favorite_changed' && input.type !== 'classification_updated') {
           nextRecord = current;
           return;
@@ -281,16 +281,16 @@ export async function migrateWordRecords(): Promise<void> {
     ]);
     const records = new Map(existing.map((record) => [record.word, record]));
     for (const insight of insights) {
-      const record = records.get(insight.word) ?? emptyRecord(insight.word, insight.generation.generatedAt, { hanzi: insight.word, pinyin: insight.pinyin, meaning: '', hoverCount: 0 });
+      const record = records.get(insight.word) ?? createEmptyWordRecord(insight.word, insight.generation.generatedAt, { hanzi: insight.word, pinyin: insight.pinyin, meaning: '', hoverCount: 0 });
       records.set(insight.word, { ...record, pinyin: insight.pinyin || record.pinyin, hasInsight: true, insightGeneratedAt: insight.generation.generatedAt });
     }
     for (const event of [...events].sort((left, right) => left.occurredAt.localeCompare(right.occurredAt))) {
-      const record = records.get(event.word) ?? emptyRecord(event.word, event.occurredAt);
+      const record = records.get(event.word) ?? createEmptyWordRecord(event.word, event.occurredAt);
       records.set(event.word, applyEvent(record, event));
     }
     for (const key of audioKeys) {
       if (typeof key !== 'string') continue;
-      const record = records.get(key) ?? emptyRecord(key, new Date(0).toISOString());
+      const record = records.get(key) ?? createEmptyWordRecord(key, new Date(0).toISOString());
       records.set(key, { ...record, hasAudio: true });
     }
     await new Promise<void>((resolve, reject) => {
